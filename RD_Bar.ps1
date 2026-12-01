@@ -980,11 +980,7 @@ function Show-News([switch]$IfNew) {
     <Border.Effect><DropShadowEffect BlurRadius="28" ShadowDepth="6" Opacity="0.35"/></Border.Effect>
     <DockPanel Width="480">
       <Border DockPanel.Dock="Top" Padding="20,16,20,12" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}">
-        <StackPanel>
-          <TextBlock Text="Nouveautés de RD Browser" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource Text}"/>
-          <TextBlock Text="Ce message s'affiche une fois. Pour le relire : clic droit sur l'icône près de l'horloge, Nouveautés."
-                     Margin="0,4,0,0" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
-        </StackPanel>
+        <TextBlock Text="Nouveautés de RD Browser" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource Text}"/>
       </Border>
       <Border DockPanel.Dock="Bottom" Padding="20,10,20,14" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Line}">
         <Button x:Name="Ok" Content="OK" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" MinWidth="96" Height="32" FontSize="13"
