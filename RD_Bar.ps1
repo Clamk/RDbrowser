@@ -6,6 +6,7 @@
 #   des lettres seules (AL) = projets dont le code commence ainsi ; un mot (ELISA, 3 lettres ou plus) = dossiers dont le nom le contient.
 #   Dossier trouvé : une rangée de tuiles (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), puis les fichiers à sa racine
 #   rangés par type (Excel, Word, PDF, PowerPoint, images, autres). Entrée sans fichier surligné = ouvrir le dossier.
+#   Nouveautés : Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
 #   Réglages : RD_Browser.config.json (relu à chaque ouverture) ; leurs explications : Aide_reglages.txt. Mise à jour : copie partagée adoptée au démarrage si elle est valide.
 param([switch]$Install, [switch]$Uninstall, [string]$SourceDir, [switch]$Welcome)
@@ -18,6 +19,7 @@ $hotkeyFile = Join-Path $appDir 'hotkey.txt'
 $themeFile  = Join-Path $appDir 'theme.txt'
 $schemeFile = Join-Path $appDir 'scheme.txt'
 $myLinksFile = Join-Path $appDir 'mes_liens.json'   # this person's own links ("Mes liens"), on this PC only
+$newsSeenFile = Join-Path $appDir 'nouveautes_vues.txt'   # which "Nouveautés" text this person has already seen
 $shortcuts  = 'Startup', 'Programs' | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) 'RD Browser.lnk' }
 
 function Get-RunArgs($script) { "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$script`" -SourceDir `"$SourceDir`"" }
@@ -913,6 +915,60 @@ function Add-MyLink([bool]$folder) {
     Set-Message "Lien ajouté : $name. Clic droit dessus pour le renommer, le déplacer ou le supprimer."
 }
 
+# ---------------------------------------------------------------- "Nouveautés": what's new, shown once per new text
+# The text is Nouveautes.txt in the shared RD Browser folder. When it changes (an update), each person sees it once,
+# the first time their bar starts; the tray menu's "Nouveautés" shows it again at any time.
+function Get-NewsText {
+    try { "$(Get-Content -LiteralPath (Join-Path $SourceDir 'Nouveautes.txt') -Raw -Encoding UTF8 -EA Stop)".Trim() } catch { '' }
+}
+
+function Get-TextStamp($text) {   # a short fingerprint of the text, to tell whether it changed
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))) -replace '-' } finally { $sha.Dispose() }
+}
+
+function Show-News([switch]$IfNew) {
+    $text = Get-NewsText
+    if (-not $text) {
+        if (-not $IfNew -and $tray) { $tray.ShowBalloonTip(4000, 'RD Browser', 'Pas de nouveautés pour le moment.', 'Info') }
+        return
+    }
+    $stamp = Get-TextStamp $text
+    if ($IfNew -and "$(Get-Content -LiteralPath $newsSeenFile -EA 0 | Select-Object -First 1)".Trim() -eq $stamp) { return }   # already seen
+    $dlg = [Windows.Markup.XamlReader]::Parse(@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Nouveautés de RD Browser" WindowStyle="None" AllowsTransparency="True" Background="Transparent" SizeToContent="WidthAndHeight"
+        ResizeMode="NoResize" Topmost="True" ShowInTaskbar="True" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI">
+  <Border Margin="24" CornerRadius="8" BorderThickness="1" Background="{DynamicResource Box}" BorderBrush="{DynamicResource CardLine}">
+    <Border.Effect><DropShadowEffect BlurRadius="28" ShadowDepth="6" Opacity="0.35"/></Border.Effect>
+    <DockPanel Width="480">
+      <Border DockPanel.Dock="Top" Padding="20,16,20,12" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}">
+        <StackPanel>
+          <TextBlock Text="Nouveautés de RD Browser" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource Text}"/>
+          <TextBlock Text="Ce message s'affiche une fois. Pour le relire : clic droit sur l'icône près de l'horloge, Nouveautés."
+                     Margin="0,4,0,0" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+        </StackPanel>
+      </Border>
+      <Border DockPanel.Dock="Bottom" Padding="20,10,20,14" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Line}">
+        <Button x:Name="Ok" Content="OK" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" MinWidth="96" Height="32" FontSize="13"
+                Cursor="Hand" Foreground="{DynamicResource SelText}" Background="{DynamicResource Accent}" BorderThickness="0"/>
+      </Border>
+      <ScrollViewer MaxHeight="420" VerticalScrollBarVisibility="Auto" Padding="20,12,16,12">
+        <TextBlock x:Name="Body" FontSize="13.5" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource Text}"/>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>
+'@)
+    $dlg.Resources.MergedDictionaries.Add($window.Resources)   # same colours as the bar
+    $dlg.FindName('Body').Text = $text
+    $dlg.FindName('Ok').Add_Click({ $dlg.Close() })
+    $dlg.Add_MouseLeftButtonDown({ try { $dlg.DragMove() } catch { } })   # can be moved by dragging
+    $S.Dialog = $true
+    try { [void]$dlg.ShowDialog() } finally { $S.Dialog = $false }
+    Save-Pref $newsSeenFile $stamp   # seen: not shown again until the text changes
+}
+
 function Read-NewName($current) {   # small box above the bar; returns the new name, or nothing if cancelled
     $dlg = [Windows.Markup.XamlReader]::Parse(@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -1274,6 +1330,7 @@ $null = Add-MenuItem "Ouvrir l'emplacement des dossiers RD" {
     try { Start-Process -FilePath $root -EA Stop } catch { $tray.ShowBalloonTip(4000, 'RD Browser', "Impossible d'accéder à $root", 'Warning') }
 }
 $null = Add-MenuItem 'Ouvrir les fichiers de RD Browser (réglages)' { Open-AppFiles }
+$null = Add-MenuItem 'Nouveautés' { Show-News }
 $null = $menu.Items.Add((New-Object Windows.Forms.ToolStripSeparator))
 function Stop-Bar([switch]$Restart) {   # Quitter, or Redémarrer: close this bar, then start a fresh one (which also picks up a new version)
     $S.Quitting = $true
@@ -1304,4 +1361,5 @@ if (-not $hk) {
 }
 
 Update-ProjectIndex   # start reading the project folders now, so the list is ready at first use
+[void]$window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{ try { Show-News -IfNew } catch { } })
 [System.Windows.Threading.Dispatcher]::Run()

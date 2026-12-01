@@ -87,6 +87,14 @@ Exemple :
   { "Label": "Manip", "Type": "file", "Pattern": "manip", "Extensions": [".xlsx", ".xlsm", ".xls"], "Shortcut": "M" },
 
 
+NOUVEAUTÉS (fichier Nouveautes.txt, dans ce même dossier)
+---------------------------------------------------------
+Le texte montré à chacun, une seule fois, au premier démarrage de la barre après un changement de ce fichier.
+- Lors d'une mise à jour : réécrivez Nouveautes.txt (texte libre, une ligne par nouveauté), enregistrez en UTF-8.
+- Fichier inchangé : rien ne s'affiche. Fichier absent ou vide : rien ne s'affiche.
+- Chacun peut le relire : clic droit sur l'icône près de l'horloge > Nouveautés.
+
+
 VÉRIFIER UN CHEMIN
 ------------------
 Copier le chemin exact : Maj + clic droit sur le fichier ou dossier > Copier en tant que chemin d'accès.
