@@ -208,6 +208,8 @@ if ($SourceDir -ne $scriptDir -and (Test-Path -LiteralPath $shared)) {
                 Start-Process $psExe (Get-RunArgs $PSCommandPath) -WindowStyle Hidden
                 return
             }
+            # the shared version has an error: keep this one, and say why near the clock once the bar is up
+            $updateRefused = "La nouvelle version de RD Browser n'a pas été installée : erreur ligne $($errors[0].Extent.StartLineNumber) - $($errors[0].Message)"
         }
     } catch { }
     Remove-Item -LiteralPath $candidate -Force -EA 0
@@ -1431,6 +1433,8 @@ $hk = Register-Hotkey $hotkey
 Update-HotkeyLabels
 if (-not $hk) {
     $tray.ShowBalloonTip(6000, 'RD Browser', "Le raccourci $hotkey n'a pas pu être activé (un autre programme l'utilise peut-être). Cliquez plutôt sur l'icône RD près de l'horloge, ou changez-le avec le bouton clavier de la barre.", 'Warning')
+} elseif ($updateRefused) {
+    $tray.ShowBalloonTip(10000, 'RD Browser : mise à jour non appliquée', $updateRefused, 'Warning')
 } elseif ($Welcome) {
     $tray.ShowBalloonTip(5000, 'RD Browser est prêt', "Appuyez sur $hotkey n'importe où pour l'ouvrir. Il reste ici, près de l'horloge.", 'Info')
 }
