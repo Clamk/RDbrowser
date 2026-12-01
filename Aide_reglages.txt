@@ -21,10 +21,11 @@ Une ligne par emplacement : ajoutez-en autant que voulu (virgule après chaque l
   Name   : le nom affiché (RD, Protocoles, Clients...).
   Path   : le dossier. ".." = le dossier juste au-dessus du dossier RD Browser ; "" = emplacement pas encore utilisé.
   Prefix : (facultatif) les lettres des dossiers numérotés rangés directement dans ce dossier (RD, PR...).
+  Words  : (facultatif) true = on peut y chercher par mots (ELISA...). Sans Words, seuls numéros et codes y cherchent.
 Exemple :
   "SearchPaths": [
     { "Name": "RD",         "Path": "\\\\serveur\\partage\\RD",         "Prefix": "RD" },
-    { "Name": "Protocoles", "Path": "\\\\serveur\\partage\\Protocoles", "Prefix": "PR" },
+    { "Name": "Protocoles", "Path": "\\\\serveur\\partage\\Protocoles", "Prefix": "PR", "Words": true },
     { "Name": "Clients",    "Path": "\\\\serveur\\partage\\Clients" }
   ],
 
@@ -35,8 +36,8 @@ Sans Prefix (clients) : un dossier par client, et dans chacun des dossiers proje
 (quelques lettres puis un numéro, ex. Alpha Pharma\ALP002 Stabilité) :
   ALP2, alp 002       ->  le projet ALP002
   AL, ALP             ->  la liste des projets dont le code commence ainsi
-Des mots (3 lettres ou plus) cherchent dans les noms de dossiers de TOUS les emplacements :
-  ELISA               ->  "PR012 ELISA IL-6", "RD012 Essai ELISA"... (majuscules et accents ne comptent pas)
+Des mots (3 lettres ou plus) cherchent dans les noms de dossiers des emplacements marqués "Words": true :
+  ELISA               ->  "PR012 ELISA IL-6", "PR020 Elisa sandwich"... (majuscules et accents ne comptent pas)
   lyse cellulaire     ->  les dossiers dont le nom contient les deux mots
 Les noms de dossiers sont relus en arrière-plan : un dossier tout juste créé apparaît dans la minute.
 (Anciens réglages RDPath et ClientPath : toujours lus si SearchPaths est absent.)

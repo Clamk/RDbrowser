@@ -3,7 +3,7 @@
 
   "SearchPaths": [
     { "Name": "RD",         "Path": "..", "Prefix": "RD" },
-    { "Name": "Protocoles", "Path": "",   "Prefix": "PR" },
+    { "Name": "Protocoles", "Path": "",   "Prefix": "PR", "Words": true },
     { "Name": "Clients",    "Path": "" }
   ],
   "Hotkey": "Ctrl+Alt+F",

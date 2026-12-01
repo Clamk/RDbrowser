@@ -129,6 +129,7 @@ function Read-Config {
     # Search locations (SearchPaths): each has a Name, a Path and, for numbered folders, a Prefix (RD, PR ...).
     #   With a Prefix : folders directly inside, named prefix + number (RD007, PR012). Digits alone go to the FIRST of them.
     #   Without       : client folders, each holding project folders whose name has a code (ALP002), searched by code.
+    #   "Words": true : words typed (ELISA) are also looked for in this location's folder names (only where it is set).
     # No SearchPaths? The older single settings are read instead: RDPath (or RootPath) and ClientPath (or ProjectsPath).
     $list = if ($config.SearchPaths) { @($config.SearchPaths) } else {
         @([pscustomobject]@{ Name = 'RD'; Prefix = 'RD'; Path = $(if ($null -ne $config.RDPath) { "$($config.RDPath)" } else { "$($config.RootPath)" }) }
@@ -138,14 +139,14 @@ function Read-Config {
         $path = "$($l.Path)".Trim()
         if (-not $path -and "$($l.Prefix)".Trim() -ne 'RD') { continue }   # a location without a path is not used yet (RD keeps ".." as its default)
         try { $full = [IO.Path]::GetFullPath([IO.Path]::Combine($SourceDir, $path)) } catch { continue }
-        [pscustomobject]@{ Name = "$($l.Name)"; Prefix = "$($l.Prefix)".Trim().ToUpper(); Root = $full }
+        [pscustomobject]@{ Name = "$($l.Name)"; Prefix = "$($l.Prefix)".Trim().ToUpper(); Root = $full; Words = ($l.Words -eq $true) }
     })
     $numbered = @($locations | Where-Object Prefix)
     $script:root      = if ($numbered.Count) { $numbered[0].Root } else { $SourceDir }   # also the tray menu's "Ouvrir l'emplacement des dossiers RD"
     $script:codeRoots = @($locations | Where-Object { -not $_.Prefix } | ForEach-Object Root)
     $script:projRoot  = if ($codeRoots.Count) { $codeRoots -join ' ; ' }   # shown when the client folders cannot be reached
-    # what the background list reads: "num|<name>|<path>" or "code|<name>|<path>"; also tells when it must be read again
-    $script:scanSpec  = @(foreach ($l in $locations) { "$(if ($l.Prefix) { 'num' } else { 'code' })|$($l.Name)|$($l.Root)" })
+    # what the background list reads: "num|<words 1/0>|<name>|<path>" or "code|..."; also tells when it must be read again
+    $script:scanSpec  = @(foreach ($l in $locations) { "$(if ($l.Prefix) { 'num' } else { 'code' })|$([int]$l.Words)|$($l.Name)|$($l.Root)" })
     $script:scanKey   = $scanSpec -join ' ; ' 
     $script:buttons = @($config.Buttons)
     $script:defaultHotkey = if ($config.Hotkey) { "$($config.Hotkey)" } else { 'Ctrl+Alt+F' }
@@ -217,8 +218,8 @@ Update-ShortcutIcons
 # What was typed:
 #   a location's prefix + digits (RD7, pr 12) -> that numbered location;  digits alone (7) -> the first numbered location
 #   other letters + digits (ALP2, alp 002)     -> a project code in the client locations
-#   letters alone (2 or more, not a prefix)    -> every project whose code starts with them, and every folder whose name has that word
-#   any other text (3 or more characters)      -> every folder whose name has those words (accents and capitals ignored)
+#   letters alone (2 or more, not a prefix)    -> every project whose code starts with them, and folders whose name has that word
+#   any other text (3 or more characters)      -> folders whose name has those words, in locations marked "Words": true
 function Get-Query($text) {
     $t = "$text".Trim()
     $numbered = @($locations | Where-Object Prefix)
@@ -790,10 +791,10 @@ function Get-Plain($text) {   # lower case without accents, so "stabilite" finds
     -join ($d.ToCharArray() | Where-Object { [Globalization.CharUnicodeInfo]::GetUnicodeCategory($_) -ne 'NonSpacingMark' })
 }
 
-function Find-ByWords($text) {   # ELISA finds "PR012 ELISA IL-6", "RD012 Essai ELISA" ...; several words must all appear
+function Find-ByWords($text) {   # ELISA finds "PR012 ELISA IL-6" ... in the locations marked "Words": true; several words must all appear
     $words = @((Get-Plain $text) -split '[\s_-]+' | Where-Object { $_ })
     if (-not $words.Count) { return @() }
-    @($projIndex | Where-Object { $n = $_.Plain; -not @($words | Where-Object { -not $n.Contains($_) }).Count } | Sort-Object Name)
+    @($projIndex | Where-Object { $_.Words -and $(  $n = $_.Plain; -not @($words | Where-Object { -not $n.Contains($_) }).Count  ) } | Sort-Object Name)
 }
 
 function Update-FromInput {
@@ -1002,16 +1003,17 @@ function Start-ProjectScan {   # reads every location's folder names in the back
     [void]$ps.AddScript({
         param($spec)
         foreach ($line in $spec) {
-            $kind, $name, $root = $line -split '\|', 3
+            $kind, $words, $name, $root = $line -split '\|', 4
+            $words = $words -eq '1' 
             try {
                 foreach ($d in [IO.Directory]::GetDirectories($root)) {
                     if ($kind -eq 'num') {   # numbered location: its folders, labelled with the location's name
-                        [pscustomobject]@{ Name = [IO.Path]::GetFileName($d); FullName = $d; Enterprise = $name; Code = $false }
+                        [pscustomobject]@{ Name = [IO.Path]::GetFileName($d); FullName = $d; Enterprise = $name; Code = $false; Words = $words }
                         continue
                     }
                     try {   # client location: client folder > project folders, labelled with the client's name
                         foreach ($p in [IO.Directory]::GetDirectories($d)) {
-                            [pscustomobject]@{ Name = [IO.Path]::GetFileName($p); FullName = $p; Enterprise = [IO.Path]::GetFileName($d); Code = $true }
+                            [pscustomobject]@{ Name = [IO.Path]::GetFileName($p); FullName = $p; Enterprise = [IO.Path]::GetFileName($d); Code = $true; Words = $words }
                         }
                     } catch { }   # a client folder we may not open: skip it
                 }
