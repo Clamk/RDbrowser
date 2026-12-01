@@ -2,7 +2,8 @@
 #   Setup.cmd / Uninstall.cmd : installe (copie locale + démarrage à la connexion) / désinstalle.
 #   Raccourci global (Hotkey du fichier de réglages, ou celui choisi sur ce PC) : ouvre la barre.
 #   Entrée = action surlignée, Haut/Bas = déplacer, Ctrl+lettre/chiffre = actions, Alt+1..6 = liens, Alt+7..0 = mes liens, Échap = masquer.
-#   Recherche : un numéro (7, RD007) = dossier RD dans RDPath ; des lettres + un numéro (ALP2) = dossier projet dans ClientPath ; des lettres seules (AL, ALP) = liste des projets dont le code commence ainsi.
+#   Recherche (SearchPaths) : un numéro (7, RD7, PR12) = dossier numéroté ; des lettres + un numéro (ALP2) = projet client ;
+#   des lettres seules (AL) = projets dont le code commence ainsi ; un mot (ELISA, 3 lettres ou plus) = dossiers dont le nom le contient.
 #   Dossier trouvé : une rangée de tuiles (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), puis les fichiers à sa racine
 #   rangés par type (Excel, Word, PDF, PowerPoint, images, autres). Entrée sans fichier surligné = ouvrir le dossier.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
@@ -125,12 +126,27 @@ function Read-Config {
             [pscustomobject]@{ Label = 'Dossier'; Type = 'folder' },
             [pscustomobject]@{ Label = 'Manip'; Type = 'file'; Pattern = 'manip'; Shortcut = 'M' }) }
     }
-    # RDPath: where RD001, RD002 ... are. ClientPath (optional): enterprise folders, each holding project folders (e.g. ALP002).
-    # The former names RootPath and ProjectsPath are still read, so an older settings file keeps working.
-    $rdSetting     = if ($null -ne $config.RDPath) { "$($config.RDPath)" } else { "$($config.RootPath)" }
-    $clientSetting = if ($null -ne $config.ClientPath) { "$($config.ClientPath)" } else { "$($config.ProjectsPath)" }
-    $script:root     = [IO.Path]::GetFullPath([IO.Path]::Combine($SourceDir, $rdSetting))
-    $script:projRoot = if ($clientSetting.Trim()) { [IO.Path]::GetFullPath([IO.Path]::Combine($SourceDir, $clientSetting.Trim())) }
+    # Search locations (SearchPaths): each has a Name, a Path and, for numbered folders, a Prefix (RD, PR ...).
+    #   With a Prefix : folders directly inside, named prefix + number (RD007, PR012). Digits alone go to the FIRST of them.
+    #   Without       : client folders, each holding project folders whose name has a code (ALP002), searched by code.
+    # No SearchPaths? The older single settings are read instead: RDPath (or RootPath) and ClientPath (or ProjectsPath).
+    $list = if ($config.SearchPaths) { @($config.SearchPaths) } else {
+        @([pscustomobject]@{ Name = 'RD'; Prefix = 'RD'; Path = $(if ($null -ne $config.RDPath) { "$($config.RDPath)" } else { "$($config.RootPath)" }) }
+          [pscustomobject]@{ Name = 'Clients'; Path = $(if ($null -ne $config.ClientPath) { "$($config.ClientPath)" } else { "$($config.ProjectsPath)" }) })
+    }
+    $script:locations = @(foreach ($l in $list) {
+        $path = "$($l.Path)".Trim()
+        if (-not $path -and "$($l.Prefix)".Trim() -ne 'RD') { continue }   # a location without a path is not used yet (RD keeps ".." as its default)
+        try { $full = [IO.Path]::GetFullPath([IO.Path]::Combine($SourceDir, $path)) } catch { continue }
+        [pscustomobject]@{ Name = "$($l.Name)"; Prefix = "$($l.Prefix)".Trim().ToUpper(); Root = $full }
+    })
+    $numbered = @($locations | Where-Object Prefix)
+    $script:root      = if ($numbered.Count) { $numbered[0].Root } else { $SourceDir }   # also the tray menu's "Ouvrir l'emplacement des dossiers RD"
+    $script:codeRoots = @($locations | Where-Object { -not $_.Prefix } | ForEach-Object Root)
+    $script:projRoot  = if ($codeRoots.Count) { $codeRoots -join ' ; ' }   # shown when the client folders cannot be reached
+    # what the background list reads: "num|<name>|<path>" or "code|<name>|<path>"; also tells when it must be read again
+    $script:scanSpec  = @(foreach ($l in $locations) { "$(if ($l.Prefix) { 'num' } else { 'code' })|$($l.Name)|$($l.Root)" })
+    $script:scanKey   = $scanSpec -join ' ; ' 
     $script:buttons = @($config.Buttons)
     $script:defaultHotkey = if ($config.Hotkey) { "$($config.Hotkey)" } else { 'Ctrl+Alt+F' }
     $own = Get-Content -LiteralPath $hotkeyFile -EA 0 | Select-Object -First 1
@@ -198,22 +214,34 @@ Read-Config
 Update-ShortcutIcons
 
 # ---------------------------------------------------------------- RD lookup
-# What was typed: digits (optionally after "RD") = an RD folder; letters then digits (ALP2, alp 002) = a project folder
+# What was typed:
+#   a location's prefix + digits (RD7, pr 12) -> that numbered location;  digits alone (7) -> the first numbered location
+#   other letters + digits (ALP2, alp 002)     -> a project code in the client locations
+#   letters alone (2 or more, not a prefix)    -> every project whose code starts with them, and every folder whose name has that word
+#   any other text (3 or more characters)      -> every folder whose name has those words (accents and capitals ignored)
 function Get-Query($text) {
     $t = "$text".Trim()
-    if ($t -match '^(rd)?[\s_-]*(\d{1,6})$') { return @{ Kind = 'rd'; Label = 'RD{0:D3}' -f [int]$Matches[2] } }
-    if ($t -match '^([a-z]{1,8})[\s_-]*(\d{1,6})$') {
-        $letters = $Matches[1].ToUpper(); $number = [int]$Matches[2]
-        return @{ Kind = 'project'; Letters = $letters; Number = $number; Label = '{0}{1:D3}' -f $letters, $number }
+    $numbered = @($locations | Where-Object Prefix)
+    if ($t -match '^([a-z]{1,8})?[\s_-]*(\d{1,6})$') {
+        $letters = "$($Matches[1])".ToUpper(); $number = [int]$Matches[2]
+        $loc = if (-not $letters) { $numbered | Select-Object -First 1 } else { $numbered | Where-Object Prefix -eq $letters | Select-Object -First 1 }
+        if ($loc) { return @{ Kind = 'rd'; Loc = $loc; Number = $number; Label = '{0}{1:D3}' -f $loc.Prefix, $number } }
+        if (-not $letters) { return }
+        return @{ Kind = 'project'; Letters = $letters; Number = $number; Label = '{0}{1:D3}' -f $letters, $number; Text = $t }
     }
-    # letters only (2 or more, not "RD" which is on its way to an RD number) = list every project with that code
-    if ($t -match '^[a-z]{2,8}$' -and $t -ne 'rd') { return @{ Kind = 'project'; Letters = $t.ToUpper(); Number = $null; Label = $t.ToUpper() } }
+    # a prefix alone (RD, PR) is on its way to a number: nothing yet
+    if ($t -match '^[a-z]{2,8}$' -and @($numbered | ForEach-Object Prefix) -notcontains $t.ToUpper()) {
+        return @{ Kind = 'project'; Letters = $t.ToUpper(); Number = $null; Label = $t.ToUpper(); Text = $t }
+    }
+    # any other text of 3 characters or more (IL-6, lyse cellulaire): words to find in folder names
+    if ($t.Length -ge 3 -and $t -match '[a-z]') { return @{ Kind = 'word'; Number = $null; Label = $t; Text = $t } }
 }
 
-function Find-RdFolder($rd) {
-    $exact = Join-Path $root $rd
+function Find-NumberedFolder($loc, $number) {   # PR12 finds PR012, PR12, PR-012, "PR012 Lyse cellulaire"; not PR0121
+    $exact = Join-Path $loc.Root ('{0}{1:D3}' -f $loc.Prefix, $number)
     if (Test-Path -LiteralPath $exact -PathType Container) { return Get-Item -LiteralPath $exact }
-    Get-ChildItem -LiteralPath $root -Directory -EA 0 | Where-Object Name -match "^$rd(\D|$)" | Select-Object -First 1
+    $rx = '^' + [regex]::Escape($loc.Prefix) + '[\s_-]*0*' + $number + '(?!\d)'
+    Get-ChildItem -LiteralPath $loc.Root -Directory -EA 0 | Where-Object Name -match $rx | Select-Object -First 1
 }
 
 function Find-Files($files, $btn) {   # among the folder's files, those a button looks for (newest first)
@@ -700,7 +728,7 @@ function Render {
             Set-Message $(if ($S.PickTotal -gt $n) { "$($S.PickTotal) dossiers trouvés pour $($S.Rd) - les $n premiers ici. Ajoutez le numéro pour les autres (ex. $($S.Rd)45)$where" }
                           else { "$n dossiers trouvés pour $($S.Rd) - choisissez-en un$where" })
             $Rows.ItemsSource = @(for ($i = $first; $i -le $last; $i++) { New-Row $i $icons.folder $S.Pick[$i].Name $S.Pick[$i].Enterprise $true '' })
-            Set-Panel "Dossiers trouvés pour $($S.Rd)" $(if ($S.PickTotal -gt $n) { "$n sur $($S.PickTotal)" } else { $n })
+            Set-Panel "Dossiers trouvés pour « $($S.Rd) »" $(if ($S.PickTotal -gt $n) { "$n sur $($S.PickTotal)" } else { $n })
         } else {
             Set-Message "$n fichiers $($S.PickLabel) trouvés - choisissez-en un (Échap pour revenir)$where"
             $Rows.ItemsSource = @(for ($i = $first; $i -le $last; $i++) {
@@ -710,10 +738,10 @@ function Render {
         }
         return
     }
-    $hint = if ($projRoot) { 'Tapez un numéro de RD ou un code projet' } else { 'Tapez un numéro de RD' }
+    $hint = 'Tapez un numéro ou un code (' + (@($locations | ForEach-Object Name) -join ', ') + ')'
     if (-not $S.Rd) { Set-Message $hint }
     elseif ($S.Loading) { Set-Message 'Chargement de la liste des projets…' }
-    elseif ($S.Kind -eq 'project' -and $projFail) { Set-Message "Emplacement des projets inaccessible : $projRoot" -IsError }
+    elseif ($S.Kind -in 'project', 'word' -and $projFail) { Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError }
     else { Set-Message '' }
     $all = @(for ($j = 0; $j -lt $S.Files.Count; $j++) {   # the folder's own files, by type (icon only)
         $f = $S.Files[$j]
@@ -757,16 +785,33 @@ function Build-Tiles([bool]$hidden) {   # one tile per set-up button; Entrée op
     })
 }
 
+function Get-Plain($text) {   # lower case without accents, so "stabilite" finds "Stabilité"
+    $d = "$text".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD)
+    -join ($d.ToCharArray() | Where-Object { [Globalization.CharUnicodeInfo]::GetUnicodeCategory($_) -ne 'NonSpacingMark' })
+}
+
+function Find-ByWords($text) {   # ELISA finds "PR012 ELISA IL-6", "RD012 Essai ELISA" ...; several words must all appear
+    $words = @((Get-Plain $text) -split '[\s_-]+' | Where-Object { $_ })
+    if (-not $words.Count) { return @() }
+    @($projIndex | Where-Object { $n = $_.Plain; -not @($words | Where-Object { -not $n.Contains($_) }).Count } | Sort-Object Name)
+}
+
 function Update-FromInput {
     $S.Pick = $null; $S.PickKind = $null; $S.FolderPick = $null; $S.Folder = $null; $S.Loading = $false
     $q = Get-Query $Box.Text
     $S.Kind = $q.Kind; $S.Rd = $q.Label; $S.Where = $root
-    if ($q.Kind -eq 'rd') { $S.Folder = Find-RdFolder $q.Label }
-    elseif ($q.Kind -eq 'project') {
-        if (-not $projRoot) { $S.Rd = $null }   # no project location set up: treat like an empty box
+    if ($q.Kind -eq 'rd') { $S.Where = $q.Loc.Root; $S.Folder = Find-NumberedFolder $q.Loc $q.Number }
+    elseif ($q.Kind -in 'project', 'word') {
+        if (-not $scanSpec.Count) { $S.Rd = $null }   # no location set up: treat like an empty box
         else {
-            $S.Where = $projRoot
-            $found = @(Find-Projects $q)
+            $S.Where = 'tous les emplacements'
+            # a code (ALP2) looks among client projects; letters alone (ELISA, AL) also look for that word in every folder name
+            $found = @(if ($q.Kind -eq 'project') { Find-Projects $q })
+            # words too: for letters alone, or a code that matched no project (IL-6); never for 2 letters, which match almost any name
+            if (($null -eq $q.Number -or -not $found.Count) -and $null -ne $projIndex -and $q.Text.Length -ge 3) {
+                $seen = @($found | ForEach-Object FullName)
+                $found = @($found) + @(Find-ByWords $q.Text | Where-Object { $seen -notcontains $_.FullName })
+            }
             if ($null -eq $projIndex) { $S.Loading = $true; Start-ProjectScan }
             elseif ($found.Count -eq 1) { $S.Folder = $found[0] }
             elseif ($found.Count -gt 1) { $S.Pick = @($found | Select-Object -First $projListMax); $S.PickKind = 'folder'; $S.PickTotal = $found.Count }
@@ -951,20 +996,29 @@ $editMenu = New-Menu @(
 # Reading 50-300 enterprise folders on the NAS takes seconds, so it is done out of sight; typing then only searches the list.
 $projIndex = $null; $projIndexRoot = $null; $projFail = $false; $projJob = $null; $projStamp = [datetime]::MinValue
 
-function Start-ProjectScan {
-    if (-not $projRoot -or $projJob) { return }
+function Start-ProjectScan {   # reads every location's folder names in the background (for codes and words)
+    if (-not $scanSpec.Count -or $projJob) { return }
     $ps = [powershell]::Create()
     [void]$ps.AddScript({
-        param($root)
-        foreach ($ent in [IO.Directory]::GetDirectories($root)) {
+        param($spec)
+        foreach ($line in $spec) {
+            $kind, $name, $root = $line -split '\|', 3
             try {
-                foreach ($p in [IO.Directory]::GetDirectories($ent)) {
-                    [pscustomobject]@{ Name = [IO.Path]::GetFileName($p); FullName = $p; Enterprise = [IO.Path]::GetFileName($ent) }
+                foreach ($d in [IO.Directory]::GetDirectories($root)) {
+                    if ($kind -eq 'num') {   # numbered location: its folders, labelled with the location's name
+                        [pscustomobject]@{ Name = [IO.Path]::GetFileName($d); FullName = $d; Enterprise = $name; Code = $false }
+                        continue
+                    }
+                    try {   # client location: client folder > project folders, labelled with the client's name
+                        foreach ($p in [IO.Directory]::GetDirectories($d)) {
+                            [pscustomobject]@{ Name = [IO.Path]::GetFileName($p); FullName = $p; Enterprise = [IO.Path]::GetFileName($d); Code = $true }
+                        }
+                    } catch { }   # a client folder we may not open: skip it
                 }
-            } catch { }   # an enterprise folder we may not open: skip it
+            } catch { Write-Error "$name inaccessible" }
         }
-    }).AddArgument($projRoot)
-    $script:projJob = @{ PS = $ps; Handle = $ps.BeginInvoke(); Root = $projRoot }
+    }).AddArgument([string[]]$scanSpec)
+    $script:projJob = @{ PS = $ps; Handle = $ps.BeginInvoke(); Root = $scanKey }
     $scanTimer.Start()
 }
 
@@ -976,7 +1030,7 @@ $scanTimer.Add_Tick({   # checks whether the background reading has finished
     $found = @()
     try { $found = @($projJob.PS.EndInvoke($projJob.Handle)) } catch { }
     $script:projFail = $projJob.PS.HadErrors -and -not $found.Count   # location unreachable
-    $script:projIndex = @($found | Sort-Object Name)
+    $script:projIndex = @($found | Sort-Object Name | ForEach-Object { $_ | Add-Member -NotePropertyName Plain -NotePropertyValue (Get-Plain $_.Name) -PassThru })
     $script:projIndexRoot = $projJob.Root
     $projJob.PS.Dispose()
     $script:projJob = $null
@@ -985,8 +1039,8 @@ $scanTimer.Add_Tick({   # checks whether the background reading has finished
 })
 
 function Update-ProjectIndex {   # on opening the bar: forget the list if the location changed, refresh it if older than a minute
-    if ($projRoot -ne $projIndexRoot) { $script:projIndex = $null; $script:projIndexRoot = $projRoot; $script:projStamp = [datetime]::MinValue }
-    if ($projRoot -and ((Get-Date) - $projStamp).TotalSeconds -gt 60) { Start-ProjectScan }
+    if ($scanKey -ne $projIndexRoot) { $script:projIndex = $null; $script:projIndexRoot = $scanKey; $script:projStamp = [datetime]::MinValue }
+    if ($scanSpec.Count -and ((Get-Date) - $projStamp).TotalSeconds -gt 60) { Start-ProjectScan }
 }
 
 # ALP2 matches ALP2, ALP002, ALP-002, "Essai ALP002"; not XALP002 or ALP0021.
@@ -995,7 +1049,7 @@ function Find-Projects($q) {
     $start = '(?<![a-z])' + [regex]::Escape($q.Letters)
     $any = $start + '([a-z]{0,6})[\s_-]*(\d+)'   # a code starting with the letters: rest of its letters, then its number
     $rx = if ($null -eq $q.Number) { $any } else { $start + '[\s_-]*0*' + $q.Number + '(?!\d)' }
-    @($projIndex | Where-Object { $_.Name -match $rx } |
+    @($projIndex | Where-Object { $_.Code -and $_.Name -match $rx } |
         Sort-Object @{ Expression = { [regex]::Match($_.Name, $any, 'IgnoreCase').Groups[1].Value } },
                     @{ Expression = { [long][regex]::Match($_.Name, $any, 'IgnoreCase').Groups[2].Value } }, Name)
 }

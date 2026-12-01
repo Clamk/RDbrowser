@@ -1,8 +1,11 @@
 {
   "_AIDE": "Explications de chaque réglage : voir le fichier Aide_reglages.txt, dans ce même dossier.",
 
-  "RDPath": "..",
-  "ClientPath": "",
+  "SearchPaths": [
+    { "Name": "RD",         "Path": "..", "Prefix": "RD" },
+    { "Name": "Protocoles", "Path": "",   "Prefix": "PR" },
+    { "Name": "Clients",    "Path": "" }
+  ],
   "Hotkey": "Ctrl+Alt+F",
 
   "QuickLinks": [

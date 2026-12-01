@@ -25,7 +25,8 @@ if (-not $config) {
 }
 
 # Empty RDPath = the folder this script is in. Relative paths are relative to the script. (Former name RootPath still read.)
-$root = if ($null -ne $config.RDPath) { [string]$config.RDPath } else { [string]$config.RootPath }
+$root = if ($config.SearchPaths) { [string](@($config.SearchPaths | Where-Object { $_.Prefix }) | Select-Object -First 1).Path }   # first numbered location
+        elseif ($null -ne $config.RDPath) { [string]$config.RDPath } else { [string]$config.RootPath }
 if ([string]::IsNullOrWhiteSpace($root))              { $root = $scriptDir }
 elseif (-not [System.IO.Path]::IsPathRooted($root))   { $root = Join-Path $scriptDir $root }
 try { $root = [System.IO.Path]::GetFullPath($root) } catch { }
