@@ -6,6 +6,7 @@
 #   des lettres seules (AL) = projets dont le code commence ainsi ; un mot (ELISA, 3 lettres ou plus) = dossiers dont le nom le contient.
 #   Dossier trouvé : une rangée de tuiles (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), puis les fichiers à sa racine
 #   rangés par type (Excel, Word, PDF, PowerPoint, images, autres). Entrée sans fichier surligné = ouvrir le dossier.
+#   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
 #   Nouveautés : Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
 #   Réglages : RD_Browser.config.json (relu à chaque ouverture) ; leurs explications : Aide_reglages.txt. Mise à jour : copie partagée adoptée au démarrage si elle est valide.
@@ -132,6 +133,8 @@ function Read-Config {
     #   With a Prefix : folders directly inside, named prefix + number (RD007, PR012). Digits alone go to the FIRST of them.
     #   Without       : client folders, each holding project folders whose name has a code (ALP002), searched by code.
     #   "Words": true : words typed (ELISA) are also looked for in this location's folder names (only where it is set).
+    #   "Files": true : documents instead of folders (protocols): PDF and Word files in the location and in each of its
+    #                   subfolders (A, B ...), grouped by number (PR012 .pdf + .docx = one protocol, offered as PDF / Word).
     # No SearchPaths? The older single settings are read instead: RDPath (or RootPath) and ClientPath (or ProjectsPath).
     $list = if ($config.SearchPaths) { @($config.SearchPaths) } else {
         @([pscustomobject]@{ Name = 'RD'; Prefix = 'RD'; Path = $(if ($null -ne $config.RDPath) { "$($config.RDPath)" } else { "$($config.RootPath)" }) }
@@ -141,14 +144,16 @@ function Read-Config {
         $path = "$($l.Path)".Trim()
         if (-not $path -and "$($l.Prefix)".Trim() -ne 'RD') { continue }   # a location without a path is not used yet (RD keeps ".." as its default)
         try { $full = [IO.Path]::GetFullPath([IO.Path]::Combine($SourceDir, $path)) } catch { continue }
-        [pscustomobject]@{ Name = "$($l.Name)"; Prefix = "$($l.Prefix)".Trim().ToUpper(); Root = $full; Words = ($l.Words -eq $true) }
+        [pscustomobject]@{ Name = "$($l.Name)"; Prefix = "$($l.Prefix)".Trim().ToUpper(); Root = $full; Words = ($l.Words -eq $true); Files = ($l.Files -eq $true) }
     })
     $numbered = @($locations | Where-Object Prefix)
     $script:root      = if ($numbered.Count) { $numbered[0].Root } else { $SourceDir }   # also the tray menu's "Ouvrir l'emplacement des dossiers RD"
     $script:codeRoots = @($locations | Where-Object { -not $_.Prefix } | ForEach-Object Root)
     $script:projRoot  = if ($codeRoots.Count) { $codeRoots -join ' ; ' }   # shown when the client folders cannot be reached
-    # what the background list reads: "num|<words 1/0>|<name>|<path>" or "code|..."; also tells when it must be read again
-    $script:scanSpec  = @(foreach ($l in $locations) { "$(if ($l.Prefix) { 'num' } else { 'code' })|$([int]$l.Words)|$($l.Name)|$($l.Root)" })
+    # what the background list reads: "<files|num|code>|<words 1/0>|<name>|<prefix>|<path>"; also tells when it must be read again
+    $script:scanSpec  = @(foreach ($l in $locations) {
+        "$(if ($l.Files) { 'files' } elseif ($l.Prefix) { 'num' } else { 'code' })|$([int]$l.Words)|$($l.Name)|$($l.Prefix)|$($l.Root)"
+    })
     $script:scanKey   = $scanSpec -join ' ; ' 
     $script:buttons = @($config.Buttons)
     $script:defaultHotkey = if ($config.Hotkey) { "$($config.Hotkey)" } else { 'Ctrl+Alt+F' }
@@ -728,10 +733,10 @@ function Render {
         $last  = [math]::Min($n, $first + $pickRows) - 1
         $where = if ($n -gt $pickRows) { " · lignes $($first + 1)-$($last + 1) sur $n (↑↓ pour défiler)" } else { '' }
         if ($pickingFolder) {
-            Set-Message $(if ($S.PickTotal -gt $n) { "$($S.PickTotal) dossiers trouvés pour $($S.Rd) - les $n premiers ici. Ajoutez le numéro pour les autres (ex. $($S.Rd)45)$where" }
-                          else { "$n dossiers trouvés pour $($S.Rd) - choisissez-en un$where" })
-            $Rows.ItemsSource = @(for ($i = $first; $i -le $last; $i++) { New-Row $i $icons.folder $S.Pick[$i].Name $S.Pick[$i].Enterprise $true '' })
-            Set-Panel "Dossiers trouvés pour « $($S.Rd) »" $(if ($S.PickTotal -gt $n) { "$n sur $($S.PickTotal)" } else { $n })
+            Set-Message $(if ($S.PickTotal -gt $n) { "$($S.PickTotal) résultats pour $($S.Rd) - les $n premiers ici. Ajoutez le numéro pour les autres (ex. $($S.Rd)45)$where" }
+                          else { "$n résultats pour $($S.Rd) - choisissez-en un$where" })
+            $Rows.ItemsSource = @(for ($i = $first; $i -le $last; $i++) { New-Row $i $(if ($S.Pick[$i].Docs) { $icons.pdf } else { $icons.folder }) $S.Pick[$i].Name $S.Pick[$i].Enterprise $true '' })
+            Set-Panel "Résultats pour « $($S.Rd) »" $(if ($S.PickTotal -gt $n) { "$n sur $($S.PickTotal)" } else { $n })
         } else {
             Set-Message "$n fichiers $($S.PickLabel) trouvés - choisissez-en un (Échap pour revenir)$where"
             $Rows.ItemsSource = @(for ($i = $first; $i -le $last; $i++) {
@@ -743,7 +748,7 @@ function Render {
     }
     $hint = 'Tapez un numéro ou un code (' + (@($locations | ForEach-Object Name) -join ', ') + ')'
     if (-not $S.Rd) { Set-Message $hint }
-    elseif ($S.Loading) { Set-Message 'Chargement de la liste des projets…' }
+    elseif ($S.Loading) { Set-Message 'Chargement de la liste…' }
     elseif ($S.Kind -in 'project', 'word' -and $projFail) { Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError }
     else { Set-Message '' }
     $all = @(for ($j = 0; $j -lt $S.Files.Count; $j++) {   # the folder's own files, by type (icon only)
@@ -755,7 +760,11 @@ function Render {
     $first = [math]::Max(0, [math]::Min($pos - 3, $all.Count - $pickRows))
     $shown = @($all | Select-Object -Skip $first -First $pickRows)
     $where = if ($all.Count -gt $pickRows) { "lignes $($first + 1)-$($first + $shown.Count) sur $($all.Count) (↑↓ pour défiler)" } else { '' }
-    if ($S.FolderPick) { Set-Message (@('Échap pour revenir à la liste des dossiers', $where) -ne '' -join ' · ') }
+    if ($S.Doc) {   # a protocol: say which versions exist
+        $v = @(if ($S.Doc.Docs.Pdf) { 'PDF' }; if ($S.Doc.Docs.Word) { 'Word' }) -join ' et '
+        Set-Message ("Protocole en $v" + $(if ($S.FolderPick) { ' · Échap pour revenir à la liste' }))
+    }
+    elseif ($S.FolderPick) { Set-Message (@('Échap pour revenir à la liste des dossiers', $where) -ne '' -join ' · ') }
     elseif ($S.Folder) { Set-Message $(if ($S.Files.Count) { $where } elseif (@($S.Matches.Values | Where-Object { $_.Count }).Count) { 'Pas d''autre fichier à la racine de ce dossier' } else { 'Aucun fichier à la racine de ce dossier' }) }
     $Rows.ItemsSource = $shown
     Set-Panel $(if ($all.Count) { 'Autres fichiers du dossier' } else { '' }) $all.Count
@@ -763,6 +772,16 @@ function Render {
 
 function Build-Tiles([bool]$hidden) {   # one tile per set-up button; Entrée opens the folder while no file is highlighted
     $Tiles.Visibility = if ($hidden) { 'Collapsed' } else { 'Visible' }
+    if ($S.Doc) {   # a protocol: PDF and Word pills; Entrée opens the PDF, or the Word when there is no PDF
+        $d = $S.Doc.Docs
+        $Tiles.ItemsSource = @(
+            [pscustomobject]@{ I = 0; Geo = $icons.pdf; Text = 'PDF'; Sub = ''; Count = ''; On = [bool]$d.Pdf; Sel = [bool]$d.Pdf
+                               Tip = $(if ($d.Pdf) { "$($d.Pdf) (Entrée ou Ctrl+P)" } else { 'Pas de version PDF' }); Hint = $(if ($d.Pdf) { '↵' } else { 'P' }) }
+            [pscustomobject]@{ I = 1; Geo = $icons.doc; Text = 'Word'; Sub = ''; Count = ''; On = [bool]$d.Word; Sel = (-not $d.Pdf -and [bool]$d.Word)
+                               Tip = $(if ($d.Word) { "$($d.Word) ($(if (-not $d.Pdf) { 'Entrée ou ' })Ctrl+W)" } else { 'Pas de version Word' }); Hint = $(if (-not $d.Pdf -and $d.Word) { '↵' } else { 'W' }) }
+        )
+        return
+    }
     $Tiles.ItemsSource = @(for ($i = 0; $i -lt $buttons.Count; $i++) {
         $b = $buttons[$i]; $m = @($S.Matches[$i])
         if ($b.Type -notin 'folder', 'file') { continue }   # buttons of any other type are not set up yet: hidden
@@ -803,7 +822,16 @@ function Update-FromInput {
     $S.Pick = $null; $S.PickKind = $null; $S.FolderPick = $null; $S.Folder = $null; $S.Loading = $false
     $q = Get-Query $Box.Text
     $S.Kind = $q.Kind; $S.Rd = $q.Label; $S.Where = $root
-    if ($q.Kind -eq 'rd') { $S.Where = $q.Loc.Root; $S.Folder = Find-NumberedFolder $q.Loc $q.Number }
+    if ($q.Kind -eq 'rd') {
+        $S.Where = $q.Loc.Root
+        if (-not $q.Loc.Files) { $S.Folder = Find-NumberedFolder $q.Loc $q.Number }
+        elseif ($null -eq $projIndex) { $S.Loading = $true; Start-ProjectScan }
+        else {   # PR12: the protocol(s) numbered 12, in any subfolder
+            $found = @($projIndex | Where-Object { $_.Docs -and $_.Loc -eq $q.Loc.Name -and $_.Number -eq $q.Number } | Sort-Object Enterprise)
+            if ($found.Count -eq 1) { $S.Folder = $found[0] }
+            elseif ($found.Count -gt 1) { $S.Pick = $found; $S.PickKind = 'folder'; $S.PickTotal = $found.Count }
+        }
+    }
     elseif ($q.Kind -in 'project', 'word') {
         if (-not $scanSpec.Count) { $S.Rd = $null }   # no location set up: treat like an empty box
         else {
@@ -825,6 +853,8 @@ function Update-FromInput {
 
 function Select-Folder($folder) {   # reads the chosen folder's files, gives the tiles theirs, lists the others below
     $S.Folder = $folder
+    $S.Doc = if ($folder -and $folder.Docs) { $folder }   # a protocol: its PDF and Word, no folder view
+    if ($S.Doc) { $S.Matches = @{}; $S.Files = @(); $S.Sel = -1; return Render }
     $S.Matches = @{}
     $all = @(if ($folder) { Get-FolderFiles $folder })
     if ($folder) { for ($i = 0; $i -lt $buttons.Count; $i++) { if ($buttons[$i].Type -eq 'file') { $S.Matches[$i] = @(Find-Files $all $buttons[$i]) } } }
@@ -1059,12 +1089,41 @@ function Start-ProjectScan {   # reads every location's folder names in the back
     [void]$ps.AddScript({
         param($spec)
         foreach ($line in $spec) {
-            $kind, $words, $name, $root = $line -split '\|', 4
-            $words = $words -eq '1' 
+            $kind, $words, $name, $prefix, $root = $line -split '\|', 5
+            $words = $words -eq '1'
+            if ($kind -eq 'files') {   # documents in the location and in each subfolder (A, B ...), grouped by number
+                $groups = @{}
+                $dirs = @($root) + @(try { [IO.Directory]::GetDirectories($root) } catch { Write-Error "$name inaccessible" })
+                foreach ($dir in $dirs) {
+                    try { $files = [IO.Directory]::GetFiles($dir) } catch { continue }
+                    foreach ($f in $files) {
+                        $ext = [IO.Path]::GetExtension($f).ToLowerInvariant()
+                        $isPdf = $ext -eq '.pdf'; $isWord = $ext -in '.docx', '.docm', '.doc'
+                        $base = [IO.Path]::GetFileNameWithoutExtension($f)
+                        if (-not ($isPdf -or $isWord) -or $base.StartsWith('~$')) { continue }
+                        $num = $null
+                        if ($prefix -and $base -match ('^' + [regex]::Escape($prefix) + '[\s_-]*0*(\d+)')) { $num = [int]$Matches[1] }
+                        $key = $dir + '|' + $(if ($null -ne $num) { "#$num" } else { $base.ToLowerInvariant() })
+                        $g = $groups[$key]
+                        if (-not $g) {
+                            $g = [pscustomobject]@{ Name = $base; FullName = $dir; Code = $false; Words = $words; Loc = $name; Number = $num
+                                                    Enterprise = $(if ($dir -eq $root) { $name } else { [IO.Path]::GetFileName($dir) })
+                                                    Docs = [pscustomobject]@{ Pdf = $null; Word = $null } }
+                            $groups[$key] = $g
+                        }
+                        $slot = if ($isPdf) { 'Pdf' } else { 'Word' }
+                        $old = $g.Docs.$slot   # several of one kind: keep the most recent
+                        if (-not $old -or [IO.File]::GetLastWriteTime($f) -gt [IO.File]::GetLastWriteTime($old)) { $g.Docs.$slot = $f }
+                        if ($isWord) { $g.Name = $base }   # the Word file's name is the protocol's name, when there is one
+                    }
+                }
+                $groups.Values
+                continue
+            }
             try {
                 foreach ($d in [IO.Directory]::GetDirectories($root)) {
                     if ($kind -eq 'num') {   # numbered location: its folders, labelled with the location's name
-                        [pscustomobject]@{ Name = [IO.Path]::GetFileName($d); FullName = $d; Enterprise = $name; Code = $false; Words = $words }
+                        [pscustomobject]@{ Name = [IO.Path]::GetFileName($d); FullName = $d; Enterprise = $name; Code = $false; Words = $words; Loc = $name }
                         continue
                     }
                     try {   # client location: client folder > project folders, labelled with the client's name
@@ -1165,7 +1224,14 @@ function Invoke-Row($i) {
     if (@(Get-Live) -contains $i) { Open-Target $S.Files[$i].FullName }   # one of the folder's files
 }
 
+function Open-Doc($which) {   # a protocol's PDF or Word; 'default' = the PDF, else the Word
+    $d = $S.Doc.Docs
+    $path = switch ($which) { 'pdf' { $d.Pdf } 'word' { $d.Word } default { if ($d.Pdf) { $d.Pdf } else { $d.Word } } }
+    if ($path) { Open-Target $path }
+}
+
 function Invoke-Button($i) {   # a tile: open the folder, the one matching file, or the list of matching files
+    if ($S.Doc) { return Open-Doc $(if ($i -eq 0) { 'pdf' } else { 'word' }) }
     if (-not $S.Folder) { return }
     $m = @($S.Matches[$i])
     if ($buttons[$i].Type -eq 'folder') { Open-Target $S.Folder.FullName }
@@ -1267,14 +1333,14 @@ $window.Add_PreviewKeyDown({
         'Escape' {
             if ($S.Pick -and $S.PickKind -ne 'folder') { $S.Pick = $null; $S.Sel = -1; Render }   # list of matching files -> folder view
             elseif ($S.FolderPick -and -not $S.Pick) {                                                                 # buttons -> folders list
-                $S.Pick = $S.FolderPick; $S.PickKind = 'folder'; $S.FolderPick = $null; $S.Folder = $null; $S.Sel = 0; Render
+                $S.Pick = $S.FolderPick; $S.PickKind = 'folder'; $S.FolderPick = $null; $S.Folder = $null; $S.Doc = $null; $S.Sel = 0; Render
             }
             else { Hide-Bar }
             return
         }
         'Down'   { return Move-Sel 1 }
         'Up'     { return Move-Sel -1 }
-        'Return' { if ($S.Sel -ge 0) { Invoke-Row $S.Sel } elseif ($S.Folder) { Open-Target $S.Folder.FullName }; return }
+        'Return' { if ($S.Sel -ge 0) { Invoke-Row $S.Sel } elseif ($S.Doc) { Open-Doc 'default' } elseif ($S.Folder) { Open-Target $S.Folder.FullName }; return }
     }
     $digit = if ($key -match '^(D|NumPad)(\d)$') { [int]$Matches[2] }
     if ($null -ne $digit -and $mods -eq 'Alt') {   # Alt+1..6 = shared links, Alt+7 8 9 0 = the first 4 of "Mes liens"
@@ -1284,7 +1350,11 @@ $window.Add_PreviewKeyDown({
         elseif ($digit -le $ql.Count -and "$($ql[$digit - 1].Path)".Trim()) { Open-Target $ql[$digit - 1].Path }
         return
     }
-    if ($mods -eq 'Control' -and -not $S.Pick) {
+    if ($mods -eq 'Control' -and $S.Doc -and -not $S.Pick) {   # a protocol: Ctrl+P = PDF, Ctrl+W = Word
+        if ($key -eq 'P') { return Open-Doc 'pdf' }
+        if ($key -eq 'W') { return Open-Doc 'word' }
+    }
+    if ($mods -eq 'Control' -and -not $S.Pick -and -not $S.Doc) {
         for ($i = 0; $i -lt $buttons.Count; $i++) {
             if ($digit -eq $i + 1 -or ($buttons[$i].Shortcut -and $key -eq "$($buttons[$i].Shortcut)")) { return Invoke-Button $i }
         }
