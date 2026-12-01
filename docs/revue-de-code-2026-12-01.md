@@ -51,10 +51,10 @@ Already efficient: client projects, protocols and word searches only use the bac
 
 ### Architecture & cleanliness
 
-#### 🟡 5. The old "classic window" duplicated the search with outdated rules — **archived**
+#### 🟡 5. The old "classic window" duplicated the search with outdated rules — **removed**
 **Location:** `RD_Browser.ps1`, `RD_Browser.cmd`
 It only knew RD folders, had its own matching rules, and had fallen behind the bar. Keeping two programs in sync costs effort and causes confusion.
-> **Done:** both files moved to `Archives/`, with `Archives/LISEZ-MOI.txt` explaining why and how to restore them if ever needed.
+> **Done:** both files removed from the project. They remain in the GitHub history (before 2026-12-01) if ever needed.
 
 #### 🟡 6. One large script
 **Location:** `RD_Bar.ps1` (~1,450 lines: install, update, icon drawing, search, interface)
@@ -77,7 +77,7 @@ There are about a dozen places where an error is deliberately ignored (an icon t
 | 2 | 🟠 High | Safety | Write access to the shared folder = code on every PC | **Action on the NAS** |
 | 3 | 🟡 Medium | Bug | Unreadable settings ignored silently | Fixed |
 | 4 | 🟡 Medium | Efficiency | NAS read on every keystroke for RD | Fixed |
-| 5 | 🟡 Medium | Cleanliness | Outdated classic window | Archived |
+| 5 | 🟡 Medium | Cleanliness | Outdated classic window | Removed |
 | 6 | 🟡 Medium | Architecture | One large script | Noted |
 | 7 | 🔵 Low | Cleanliness | Unused variables, outdated comments | Fixed |
 | 8 | 🔵 Low | Cleanliness | Errors ignored without a trace | Optional |
