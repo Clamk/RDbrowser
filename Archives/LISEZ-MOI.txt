@@ -1,0 +1,11 @@
+﻿ARCHIVES - RD Browser
+=====================
+
+Fichiers qui ne servent plus, gardés pour mémoire. Ils ne sont plus mis à jour.
+
+RD_Browser.ps1 + RD_Browser.cmd  (archivés le 1er décembre 2026)
+  L'ancienne « fenêtre classique » de RD Browser, lancée par RD_Browser.cmd.
+  Remplacée par la barre (RD_Bar.ps1, installée par Setup.cmd), qui fait tout ce qu'elle faisait et plus
+  (recherche des clients et des protocoles, tuiles, Mes liens...).
+  Elle ne lisait que les dossiers RD et avait ses propres règles de recherche, qui avaient pris du retard.
+  Pour l'utiliser malgré tout : remettre les deux fichiers à côté de RD_Browser.config.json et lancer RD_Browser.cmd.

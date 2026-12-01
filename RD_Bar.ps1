@@ -121,8 +121,23 @@ function Stop-Running {   # only this user's session, never other people's bars 
 }
 
 function Read-Config {
-    $script:config = foreach ($d in $SourceDir, $scriptDir) {
-        try { Get-Content -LiteralPath (Join-Path $d 'RD_Browser.config.json') -Raw -Encoding UTF8 -EA Stop | ConvertFrom-Json; break } catch { }
+    # The shared settings first; if they cannot be read (NAS unreachable, typing mistake), the copy on this PC is used
+    # and $configError says why, so the bar can show it instead of failing silently.
+    $script:configError = $null
+    $shared = Join-Path $SourceDir 'RD_Browser.config.json'
+    $local  = Join-Path $appDir 'RD_Browser.config.json'
+    $script:config = $null
+    try {
+        $text = Get-Content -LiteralPath $shared -Raw -Encoding UTF8 -EA Stop
+        $script:config = $text | ConvertFrom-Json -EA Stop
+        # keep this PC's copy identical to the shared one, so a later fallback is not out of date
+        if ($SourceDir -ne $appDir -and (Get-Content -LiteralPath $local -Raw -Encoding UTF8 -EA 0) -ne $text) {
+            try { $null = New-Item -ItemType Directory -Force $appDir; Set-Content -LiteralPath $local $text -Encoding UTF8 -NoNewline -EA Stop } catch { }
+        }
+    } catch {
+        $why = $_.Exception.Message -replace '\s+', ' '
+        $script:configError = "Réglages partagés illisibles ($shared) : $why - copie de ce PC utilisée."
+        try { $script:config = Get-Content -LiteralPath $local -Raw -Encoding UTF8 -EA Stop | ConvertFrom-Json -EA Stop } catch { }
     }
     if (-not $config) {
         $script:config = [pscustomobject]@{ Buttons = @(
@@ -148,8 +163,6 @@ function Read-Config {
     })
     $numbered = @($locations | Where-Object Prefix)
     $script:root      = if ($numbered.Count) { $numbered[0].Root } else { $SourceDir }   # also the tray menu's "Ouvrir l'emplacement des dossiers RD"
-    $script:codeRoots = @($locations | Where-Object { -not $_.Prefix } | ForEach-Object Root)
-    $script:projRoot  = if ($codeRoots.Count) { $codeRoots -join ' ; ' }   # shown when the client folders cannot be reached
     # what the background list reads: "<files|num|code>|<words 1/0>|<name>|<prefix>|<path>"; also tells when it must be read again
     $script:scanSpec  = @(foreach ($l in $locations) {
         "$(if ($l.Files) { 'files' } elseif ($l.Prefix) { 'num' } else { 'code' })|$([int]$l.Words)|$($l.Name)|$($l.Prefix)|$($l.Root)"
@@ -248,9 +261,12 @@ function Get-Query($text) {
 }
 
 function Find-NumberedFolder($loc, $number) {   # PR12 finds PR012, PR12, PR-012, "PR012 Lyse cellulaire"; not PR0121
+    $rx = '^' + [regex]::Escape($loc.Prefix) + '[\s_-]*0*' + $number + '(?!\d)'
+    # first the list read in the background (instant); the NAS itself only for a folder created since (under a minute ago)
+    $known = $projIndex | Where-Object { $_.Loc -eq $loc.Name -and -not $_.Docs -and $_.Name -match $rx } | Select-Object -First 1
+    if ($known) { return $known }
     $exact = Join-Path $loc.Root ('{0}{1:D3}' -f $loc.Prefix, $number)
     if (Test-Path -LiteralPath $exact -PathType Container) { return Get-Item -LiteralPath $exact }
-    $rx = '^' + [regex]::Escape($loc.Prefix) + '[\s_-]*0*' + $number + '(?!\d)'
     Get-ChildItem -LiteralPath $loc.Root -Directory -EA 0 | Where-Object Name -match $rx | Select-Object -First 1
 }
 
@@ -277,9 +293,9 @@ function Get-FileIcon($ext) {   # icon name for a file extension
     $t = Get-FileType ([pscustomobject]@{ Extension = $ext })
     if ($t -lt $fileTypes.Count) { $fileTypes[$t].Icon } else { 'file' }
 }
-function Get-FolderFiles($folder) {
+function Get-FolderFiles($folder) {   # attributes 6 = Hidden (2) + System (4): such files are left out
     Get-ChildItem -LiteralPath $folder.FullName -File -EA 0 |
-        Where-Object { $_.Name -notlike '~$*' -and ([int]$_.Attributes -band 6) -eq 0 }   # 6 = Hidden (2) + System (4) |
+        Where-Object { $_.Name -notlike '~$*' -and ([int]$_.Attributes -band 6) -eq 0 } |
         Sort-Object @{ Expression = { Get-FileType $_ } }, @{ Expression = 'LastWriteTime'; Descending = $true }
 }
 
@@ -365,7 +381,7 @@ function Register-Hotkey($text) {
     $h
 }
 
-# ---------------------------------------------------------------- window (colours are theme resources set by Set-Theme)
+# ---------------------------------------------------------------- window (colours are theme resources set by Set-Look)
 $window = [Windows.Markup.XamlReader]::Parse(@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="RD Browser" Width="760" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
@@ -727,7 +743,6 @@ function Render {
     $RdName.Text = if ($S.Folder) { $S.Folder.Name } elseif ($ok) { $S.Rd } else { "$($S.Rd) introuvable" }
     $RdName.SetResourceReference($fg, $(if ($ok) { 'Text' } else { 'Error' }))
     $RdPath.Text = if ($S.Folder) { $S.Folder.FullName } else { "dans $($S.Where)" }
-    $live = @(Get-Live)
     Build-Tiles $pickingFolder
     if ($S.Pick) {   # a list to choose from: folders (several projects) or files (several Manip...)
         $n = $S.Pick.Count
@@ -749,7 +764,8 @@ function Render {
         return
     }
     $hint = 'Tapez un numéro ou un code (' + (@($locations | ForEach-Object Name) -join ', ') + ')'
-    if (-not $S.Rd) { Set-Message $hint }
+    if (-not $S.Rd -and $configError) { Set-Message $configError -IsError }   # settings problem: say it where people look
+    elseif (-not $S.Rd) { Set-Message $hint }
     elseif ($S.Loading) { Set-Message 'Chargement de la liste…' }
     elseif ($S.Kind -in 'project', 'word' -and $projFail) { Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError }
     else { Set-Message '' }
@@ -1082,8 +1098,8 @@ $editMenu = New-Menu @(
     , @('Supprimer', { Edit-MyLink 'remove' })
 )
 
-# ---------------------------------------------------------------- project folders (ClientPath): list kept up to date in the background
-# Reading 50-300 enterprise folders on the NAS takes seconds, so it is done out of sight; typing then only searches the list.
+# ---------------------------------------------------------------- search locations (SearchPaths): folder and document names, read in the background
+# Reading hundreds of folders on the NAS takes seconds, so it is done out of sight; typing then only searches this list.
 $projIndex = $null; $projIndexRoot = $null; $projFail = $false; $projJob = $null; $projStamp = [datetime]::MinValue
 
 function Start-ProjectScan {   # reads every location's folder names in the background (for codes and words)
