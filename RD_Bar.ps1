@@ -974,13 +974,13 @@ function Show-News([switch]$IfNew) {
     if ($IfNew -and "$(Get-Content -LiteralPath $newsSeenFile -EA 0 | Select-Object -First 1)".Trim() -eq $stamp) { return }   # already seen
     $dlg = [Windows.Markup.XamlReader]::Parse(@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Nouveautés de RD Browser" WindowStyle="None" AllowsTransparency="True" Background="Transparent" SizeToContent="WidthAndHeight"
+        Title="Nouveauté" WindowStyle="None" AllowsTransparency="True" Background="Transparent" SizeToContent="WidthAndHeight"
         ResizeMode="NoResize" Topmost="True" ShowInTaskbar="True" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI">
   <Border Margin="24" CornerRadius="8" BorderThickness="1" Background="{DynamicResource Box}" BorderBrush="{DynamicResource CardLine}">
     <Border.Effect><DropShadowEffect BlurRadius="28" ShadowDepth="6" Opacity="0.35"/></Border.Effect>
     <DockPanel Width="480">
       <Border DockPanel.Dock="Top" Padding="20,16,20,12" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}">
-        <TextBlock Text="Nouveautés de RD Browser" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource Text}"/>
+        <TextBlock Text="Nouveauté" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource Text}"/>
       </Border>
       <Border DockPanel.Dock="Bottom" Padding="20,10,20,14" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Line}">
         <Button x:Name="Ok" Content="OK" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" MinWidth="96" Height="32" FontSize="13"
