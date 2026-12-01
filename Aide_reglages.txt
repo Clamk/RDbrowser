@@ -39,7 +39,8 @@ Sans Prefix (clients) : un dossier par client, et dans chacun des dossiers proje
 (quelques lettres puis un numéro, ex. Alpha Pharma\ALP002 Stabilité) :
   ALP2, alp 002       ->  le projet ALP002
   AL, ALP             ->  la liste des projets dont le code commence ainsi
-Des mots (3 lettres ou plus) cherchent dans les noms de dossiers des emplacements marqués "Words": true :
+Des mots (2 lettres ou plus) cherchent dans les noms des emplacements marqués "Words": true :
+  (un mot de 3 lettres ou moins, comme IF ou WB, doit apparaître seul : IF ne trouve pas "Purification")
   ELISA               ->  "PR012 ELISA IL-6", "PR020 Elisa sandwich"... (majuscules et accents ne comptent pas)
   lyse cellulaire     ->  les dossiers dont le nom contient les deux mots
 Les noms de dossiers sont relus en arrière-plan : un dossier tout juste créé apparaît dans la minute.

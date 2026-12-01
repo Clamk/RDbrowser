@@ -814,10 +814,15 @@ function Get-Plain($text) {   # lower case without accents, so "stabilite" finds
     -join ($d.ToCharArray() | Where-Object { [Globalization.CharUnicodeInfo]::GetUnicodeCategory($_) -ne 'NonSpacingMark' })
 }
 
+function Test-Word($name, $word) {   # short words (IF, WB, IL: 3 letters or less) must stand alone; longer ones may be part of a word
+    if ($word.Length -le 3) { return $name -match ('(?<![a-z0-9])' + [regex]::Escape($word) + '(?![a-z0-9])') }
+    $name.Contains($word)
+}
+
 function Find-ByWords($text) {   # ELISA finds "PR012 ELISA IL-6" ... in the locations marked "Words": true; several words must all appear
     $words = @((Get-Plain $text) -split '[\s_-]+' | Where-Object { $_ })
     if (-not $words.Count) { return @() }
-    @($projIndex | Where-Object { $_.Words -and $(  $n = $_.Plain; -not @($words | Where-Object { -not $n.Contains($_) }).Count  ) } | Sort-Object Name)
+    @($projIndex | Where-Object { $_.Words -and $(  $n = $_.Plain; -not @($words | Where-Object { -not (Test-Word $n $_) }).Count  ) } | Sort-Object Name)
 }
 
 function Update-FromInput {
@@ -840,8 +845,8 @@ function Update-FromInput {
             $S.Where = 'tous les emplacements'
             # a code (ALP2) looks among client projects; letters alone (ELISA, AL) also look for that word in every folder name
             $found = @(if ($q.Kind -eq 'project') { Find-Projects $q })
-            # words too: for letters alone, or a code that matched no project (IL-6); never for 2 letters, which match almost any name
-            if (($null -eq $q.Number -or -not $found.Count) -and $null -ne $projIndex -and $q.Text.Length -ge 3) {
+            # words too: for letters alone (IF, ELISA), or a code that matched no project (IL-6)
+            if (($null -eq $q.Number -or -not $found.Count) -and $null -ne $projIndex -and $q.Text.Length -ge 2) {
                 $seen = @($found | ForEach-Object FullName)
                 $found = @($found) + @(Find-ByWords $q.Text | Where-Object { $seen -notcontains $_.FullName })
             }
