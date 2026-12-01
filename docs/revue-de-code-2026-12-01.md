@@ -92,5 +92,5 @@ There are about a dozen places where an error is deliberately ignored (an icon t
 - **Safe self-update:** a new version is checked for errors before being adopted, and the bar now says so if it refuses one.
 - **Careful handling of what people type:** every search pattern escapes the typed text.
 - **Fast on the network:** the slow part (reading hundreds of folders on the NAS) happens in the background, so typing only searches a list in memory.
-- **Clear separation:** shared settings on the NAS, personal preferences on each PC, explained in French in `Aide_reglages.txt`.
+- **Clear separation:** shared settings on the NAS, personal preferences on each PC, each kept in its own file.
 - **Readable code:** sections, plain names and comments explaining *why*, which makes changes like the ones above quick and low-risk.
