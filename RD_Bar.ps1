@@ -1,5 +1,5 @@
 ﻿# RD Bar - lanceur RD au clavier, près de l'horloge.
-#   Setup.cmd / Uninstall.cmd : installe (copie locale + démarrage à la connexion) / désinstalle.
+#   Setup\Setup.cmd / Setup\Uninstall.cmd : installe (copie locale + démarrage à la connexion) / désinstalle.
 #   Raccourci global (Hotkey du fichier de réglages, ou celui choisi sur ce PC) : ouvre la barre.
 #   Entrée = action surlignée, Haut/Bas = déplacer, Ctrl+lettre/chiffre = actions, Alt+1..6 = liens, Alt+7..0 = mes liens, Échap = masquer.
 #   Recherche (SearchPaths) : un numéro (7, RD7, PR12) = dossier numéroté ; des lettres + un numéro (ALP2) = projet client ;
@@ -7,7 +7,7 @@
 #   Dossier trouvé : une rangée de tuiles (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), puis les fichiers à sa racine
 #   rangés par type (Excel, Word, PDF, PowerPoint, images, autres). Entrée sans fichier surligné = ouvrir le dossier.
 #   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
-#   Nouveautés : Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
+#   Nouveautés : Setup\Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
 #   Réglages : RD_Browser.config.json (relu à chaque ouverture) ; leurs explications : Aide_reglages.txt. Mise à jour : copie partagée adoptée au démarrage si elle est valide.
 param([switch]$Install, [switch]$Uninstall, [string]$SourceDir, [switch]$Welcome)
@@ -969,10 +969,13 @@ function Add-MyLink([bool]$folder) {
 }
 
 # ---------------------------------------------------------------- "Nouveautés": what's new, shown once per new text
-# The text is Nouveautes.txt in the shared RD Browser folder. When it changes (an update), each person sees it once,
+# The text is Nouveautes.txt in the shared folder's Setup subfolder (or next to RD_Bar.ps1). When it changes, each person sees it once,
 # the first time their bar starts; the tray menu's "Nouveautés" shows it again at any time.
 function Get-NewsText {
-    try { "$(Get-Content -LiteralPath (Join-Path $SourceDir 'Nouveautes.txt') -Raw -Encoding UTF8 -EA Stop)".Trim() } catch { '' }
+    foreach ($f in (Join-Path $SourceDir 'Setup\Nouveautes.txt'), (Join-Path $SourceDir 'Nouveautes.txt')) {
+        try { return "$(Get-Content -LiteralPath $f -Raw -Encoding UTF8 -EA Stop)".Trim() } catch { }
+    }
+    ''
 }
 
 function Get-TextStamp($text) {   # a short fingerprint of the text, to tell whether it changed
