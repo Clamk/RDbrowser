@@ -1146,9 +1146,14 @@ function Open-Target($path) {
     catch { Set-Message "Impossible d'ouvrir $path - $($_.Exception.Message)" -IsError }
 }
 
-function Open-AppFiles {
-    try { Start-Process explorer.exe "/select,`"$(Join-Path $SourceDir 'RD_Browser.config.json')`"" -EA Stop; Hide-Bar }
-    catch { Set-Message "Impossible d'ouvrir $SourceDir" -IsError }
+function Open-AppFiles {   # cog button and tray menu: Explorer on the RD Browser folder, settings file selected
+    $cfg = Join-Path $SourceDir 'RD_Browser.config.json'
+    $explorer = Join-Path $env:SystemRoot 'explorer.exe'
+    try {
+        if (Test-Path -LiteralPath $cfg) { Start-Process -FilePath $explorer -ArgumentList "/select,`"$cfg`"" -EA Stop }
+        else { Start-Process -FilePath $explorer -ArgumentList "`"$SourceDir`"" -EA Stop }   # settings file not found: the folder itself
+        Hide-Bar
+    } catch { Set-Message "Impossible d'ouvrir $SourceDir - $($_.Exception.Message)" -IsError }
 }
 
 function Invoke-Row($i) {
