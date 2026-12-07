@@ -1,167 +1,66 @@
 # RD Browser
 
-A small search bar for Windows that sits near the clock. You press a shortcut, type an RD number, protocol number, client code or a word, and it opens the folder or file straight away.
+A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder or file opens. It is one PowerShell script (`RD_Bar.ps1`) in a shared NAS folder. Each PC runs its own copy and updates itself from the NAS.
 
-It is one PowerShell script (`RD_Bar.ps1`) placed in a shared folder on the NAS. Each PC runs its own copy and picks up new versions from the NAS by itself.
+## Files
 
-- To use the bar: [Using the bar](#using-the-bar)
-- To change shared links, search locations or shortcut cards: [The settings file](#the-settings-file)
-- To release a new version, test it, or fix a problem: [docs/MAINTENANCE.md](docs/MAINTENANCE.md)
-
----
-
-## What is in this folder
-
-| File | What it is |
+| File | Role |
 |---|---|
-| `RD_Bar.ps1` | The program. The only file that runs. |
-| `RD_Browser.config.json` | Shared settings: where to search, quick links, shortcut cards, default shortcut key. |
-| `Setup/Setup.cmd` | Double-click to install RD Browser on a PC. |
-| `Setup/Uninstall.cmd` | Double-click to remove it from a PC, including that PC's personal settings. |
-| `Setup/Nouveautes.txt` | The "Nouveautés" message, shown once to each person whenever its text changes. |
-| `README.md`, `docs/` | This documentation and the code review reports. Not needed on the NAS. |
+| `RD_Bar.ps1` | The program |
+| `RD_Browser.config.json` | Shared settings |
+| `Setup/Setup.cmd`, `Setup/Uninstall.cmd` | Install / remove on a PC |
+| `Setup/Nouveautes.txt` | "What's new" message, shown once to each person whenever its text changes |
 
-On the NAS, the RD Browser folder holds `RD_Bar.ps1`, `RD_Browser.config.json` and the `Setup` folder. That is all.
+**Install:** double-click `Setup\Setup.cmd` on the NAS. **Remove:** `Setup\Uninstall.cmd`, which also deletes that PC's personal settings.
 
----
+## Use
 
-## Installing on a PC
-
-1. On the NAS, open the RD Browser folder, then `Setup`.
-2. Double-click `Setup.cmd`.
-3. A black window says "Terminé". Press a key to close it.
-
-The bar now runs near the clock and starts by itself at each login. The default shortcut is **Ctrl+Alt+F**.
-
-Installing copies the program to the PC (`%LOCALAPPDATA%\RD_Browser`) and adds a Start menu shortcut and a start-up shortcut. Both point to the copy, and they remember where the shared folder is, so that the copy can update itself.
-
-To remove it: double-click `Setup\Uninstall.cmd`. This also deletes that PC's own links, colours, shortcut and recent items.
-
----
-
-## Using the bar
-
-Open it with the shortcut (default **Ctrl+Alt+F**) or by clicking the icon near the clock.
-
-### What you can type
-
-| You type | It finds |
+| Type | Finds |
 |---|---|
-| `7`, `RD7`, `RD007` | The RD folder numbered 7. |
-| `PR12` | Protocol 12: its PDF and/or Word file, in any subfolder of the protocols location. |
-| `ALP2` | The client project with code ALP002 (in any client's folder). |
-| `AL` | Every client project whose code starts with AL. |
-| `ELISA`, `western` | Folders and protocols whose name contains that word, in the locations where word search is switched on. |
+| `7`, `RD7` | RD folder 7 |
+| `PR12` | Protocol 12 (PDF / Word) |
+| `ALP2`, `AL` | Client project ALP002 / all codes starting with AL |
+| `ELISA` | Names containing the word |
 
-If several things match, a list appears: use ↑ ↓ and Entrée.
+- **Folder found:** on the left, shortcut cards for the files that exist (Ctrl+D/M/S/R); on the right, its other files. Entrée opens the folder. A key with nothing to open makes the box blink.
+- **Protocol:** Ctrl+P = PDF, Ctrl+W = Word.
+- **Empty box:** your last 4 opened items (this PC only).
+- **Keys:** ↑ ↓ Entrée to choose, Échap to go back or hide, Alt+1–6 for shared links, Alt+7–0 for your own links.
+- **Icon menu (right-click):** Nouveautés, Redémarrer (applies an update), Quitter.
 
-### When one RD folder is found
+## Settings (`RD_Browser.config.json`)
 
-- **On the left**, a column of shortcut cards: the folder itself and its key files (Manip, Study Plan, Rapport final). Only files that exist get a card. Each card has a key: **Ctrl+D**, **M**, **S**, **R**.
-- **On the right**, the folder's other files, sorted by type (spreadsheets, documents, PDFs …), newest first.
-- **Entrée** with nothing highlighted opens the folder in Explorer. ↓ highlights a file.
-- If a key has nothing to open (say Ctrl+R in a folder with no Rapport final), the search box blinks once.
-- If two files match one card (two Manip files), pressing its key shows both to choose from.
-- If a folder is slow to read, the folder card appears first with "Lecture des fichiers…", then the rest. A key pressed in the meantime still works once the files are there.
+Read each time the bar opens. Type every `\` twice (`"N:\\Protocoles"`). If the file has a typing mistake, the bar uses its last good copy and shows a red message.
 
-### When a protocol is found
+- **SearchPaths:** `Name`, `Path` (`".."` = the folder above RD Browser), `Prefix` (RD, PR: numbered folders; none = client folders), `"Words": true` (word search), `"Files": true` (PDF/Word protocols, subfolders included).
+- **QuickLinks:** `Name`, `Path` (file, folder or web address), `Icon`: dossier, document, tableau, calculatrice, web, carton, rein, cellule, horloge, calendrier, fiole, microscope, thermometre, congelateur, pipette, tube, seringue, planning, liste, equipe.
+- **Buttons** (shortcut cards): `Label`, `Type` (folder / file / none), `Pattern` (text in the file name; capitals, spaces, `_` and `-` are ignored), `Extensions`, `Shortcut` (letter used with Ctrl).
+- **Hotkey:** the default shortcut. Each person can choose their own with the keyboard button.
 
-Two cards: **PDF** (Ctrl+P) and **Word** (Ctrl+W). Entrée opens the PDF, or the Word file if there is no PDF.
+Each PC also keeps its own links, colours, shortcut and recent items in `%LOCALAPPDATA%\RD_Browser`.
 
-### Récemment ouverts
+## Releasing a new version
 
-When the box is empty, the bar shows the last 4 things you opened from it (RD folders, protocols, client projects), with how long ago. ↑ ↓ and Entrée show that item again. This list is kept on your PC only.
+1. Open **https://github.com/Clamk/RDbrowser/raw/main/RD_Bar.ps1**, press Ctrl+S, and save it in the NAS folder as `RD_Bar New.ps1` (Save as type: All files).
+2. Check it is the right file. The number printed must match the one given with the release:
+   `(Select-String -Path "<folder>\RD_Bar New.ps1" -Pattern '^function Render').LineNumber`
+3. Quit your bar (icon → Quitter), then test in a Windows PowerShell window:
+   `powershell -NoProfile -ExecutionPolicy Bypass -STA -File "<folder>\RD_Bar New.ps1"`
+   Red text means an error: send it. No red text means the bar is running: try the changes.
+4. Go live: rename `RD_Bar.ps1` → `RD_Bar old.ps1`, then `RD_Bar New.ps1` → `RD_Bar.ps1`. PCs update at their next start, or straight away with Redémarrer. Delete `RD_Bar old.ps1` after a few days.
 
-### Other keys and buttons
+**Going back:** put `RD_Bar old.ps1` back as `RD_Bar.ps1`.
+**Safety net:** a new version that refuses to start is undone on each PC within a minute, and a message near the clock says so. A file with a typing mistake is never installed.
 
-| Key / button | Does |
+## Troubleshooting
+
+| What you see | What to do |
 |---|---|
-| Échap | Back one step (file list → folder → result list), or hides the bar. |
-| Alt+1 … Alt+6 | The shared quick links (right-hand side). |
-| Alt+7, 8, 9, 0 | The first four of your own links ("Mes liens"). |
-| « Ajouter un lien » | Adds your own link (file, folder or web page). Right-click a link to rename, move or delete it. |
-| Sun/moon button | Light or dark mode. |
-| Palette button | Colour scheme (about twenty to choose from). |
-| Keyboard button | Choose your own shortcut to open the bar. |
-| Cog button | Opens the RD Browser folder with the settings file selected. |
+| Window closes, nothing happens | Another bar is running: quit it first |
+| Red error with a line number | Typing mistake or old download: check step 2 |
+| "Réglages partagés illisibles" | Typing mistake in the settings file |
+| "Emplacements inaccessibles" | Wrong path in `SearchPaths`, or the NAS is unreachable |
 
-### Right-click on the icon near the clock
+**Security:** every PC runs the NAS's `RD_Bar.ps1`, so only one or two people should be able to edit that folder.
 
-- **Ouvrir l'emplacement des dossiers RD**: opens the RD folder location.
-- **Nouveautés**: shows the "what's new" message again.
-- **Redémarrer**: restarts the bar, which also applies a new version from the NAS.
-- **Quitter**: closes the bar until the next login.
-
----
-
-## The settings file
-
-`RD_Browser.config.json`, in the shared RD Browser folder. The bar reads it again each time it opens, so changes apply without restarting.
-
-Rules for editing it:
-- Open it with Notepad. Keep the quotes, commas and brackets as they are.
-- Every backslash is typed twice: `N:\Protocoles` is written `"N:\\Protocoles"`.
-- A path can be complete (`"N:\\Protocoles"`) or relative to the RD Browser folder (`".."` = the folder just above it).
-- If the file has a typing mistake, the bar keeps working with the last good copy and shows a red message saying so.
-
-### SearchPaths: where to search
-
-```json
-"SearchPaths": [
-  { "Name": "RD",         "Path": "..", "Prefix": "RD" },
-  { "Name": "Protocoles", "Path": "N:\\Protocoles", "Prefix": "PR", "Words": true, "Files": true },
-  { "Name": "Clients",    "Path": "N:\\Clients" }
-]
-```
-
-| Field | Meaning |
-|---|---|
-| `Name` | Name shown in the bar. |
-| `Path` | The folder to search. Empty = not used yet. |
-| `Prefix` | For numbered folders: `RD` finds RD007, `PR` finds PR012. A number typed alone goes to the first location with a prefix. Without a prefix, the location holds client folders, each with project folders named by code (ALP002). |
-| `"Words": true` | A word typed (ELISA) is also looked for in this location's names. |
-| `"Files": true` | The location holds documents instead of folders (protocols): PDF and Word files, also in its subfolders (A, B …), grouped by number. |
-
-### QuickLinks: the shared links (Alt+1 … Alt+6)
-
-```json
-{ "Name": "Stocks", "Path": "N:\\Stocks\\Stock.xlsx", "Icon": "tableau" }
-```
-
-`Path` can be a file, a folder or a web address. An empty `Path` hides the link.
-Available icons: `dossier`, `document`, `tableau`, `calculatrice`, `web`, `carton`, `rein`, `cellule`, `horloge`, `calendrier`, `fiole`, `microscope`, `thermometre`, `congelateur`, `pipette`, `tube`, `seringue`, `planning`, `liste`, `equipe`.
-
-### Buttons: the shortcut cards of a found folder
-
-```json
-{ "Label": "Manip", "Type": "file", "Pattern": "manip", "Extensions": [".xlsx", ".xlsm", ".xls"], "Shortcut": "M" }
-```
-
-| Field | Meaning |
-|---|---|
-| `Label` | Card title. |
-| `Type` | `folder` opens the folder; `file` looks for a file; `none` = not used (hidden). |
-| `Pattern` | Text the file name must contain. Capitals, spaces, `_` and `-` are ignored, so `rapport final` also finds `Rapport_Final_v2`. |
-| `Extensions` | Allowed file types. |
-| `Shortcut` | The letter used with Ctrl. |
-
-### Hotkey
-
-`"Hotkey": "Ctrl+Alt+F"` is the default shortcut for everyone. Anyone can choose their own with the keyboard button; that choice stays on their PC.
-
----
-
-## What is kept on each PC
-
-In `%LOCALAPPDATA%\RD_Browser` (removed by `Uninstall.cmd`):
-
-| File | Holds |
-|---|---|
-| `RD_Bar.ps1` | This PC's copy of the program. |
-| `RD_Browser.config.json` | A copy of the shared settings, used if the NAS cannot be reached. |
-| `mes_liens.json` | This person's own links. |
-| `recents.json` | The last 4 items opened. |
-| `hotkey.txt`, `theme.txt`, `scheme.txt` | Own shortcut, light/dark mode, colour scheme. |
-| `nouveautes_vues.txt` | Which "Nouveautés" message was already seen. |
-| `RD_Browser.ico` | The kidney icon used by the shortcuts. |
-| `RD_Bar.previous.ps1`, `version_ok.txt`, `version_annulee.txt` | The safety net for updates (see [docs/MAINTENANCE.md](docs/MAINTENANCE.md)). |
+**Code changes:** keep one file (the update copies only that one), saved as UTF-8 with BOM. The table of contents is at the top of the script. Reviews are in `docs/review-reports/`.
