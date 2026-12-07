@@ -37,6 +37,13 @@ $shortcuts  = 'Startup', 'Programs' | ForEach-Object { Join-Path ([Environment]:
 
 function Get-RunArgs($script) { "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$script`" -SourceDir `"$SourceDir`"" }
 
+function Save-File($file, $text) {   # writes a small file of this PC whole (UTF-8 with BOM): first to a temporary copy, then swapped
+    $null = New-Item -ItemType Directory -Force (Split-Path $file)   # in, so a crash or a full disk never leaves half a file
+    $tmp = "$file.tmp"
+    [IO.File]::WriteAllText($tmp, "$text", (New-Object Text.UTF8Encoding $true))
+    if (Test-Path -LiteralPath $file) { [IO.File]::Replace($tmp, $file, $null) } else { [IO.File]::Move($tmp, $file) }
+}
+
 # ---------------------------------------------------------------- application icon: the kidney with calyces, white on the Sarcelle teal
 $kidneyPath = 'M13,3 C17.5,3 20,7 20,12 C20,17 17.5,21 13,21 C9,21 6,19 6,16 C6,14 8,13.5 8,12 C8,10.5 6,10 6,8 C6,5 9,3 13,3 Z M8,12 L11.5,12 L15,8.5 M11.5,12 L16,12 M11.5,12 L15,15.5'
 $icoFile    = Join-Path $appDir 'RD_Browser.ico'
@@ -115,7 +122,7 @@ function Read-Config {
         $script:config = $text | ConvertFrom-Json -EA Stop
         # keep this PC's copy identical to the shared one, so a later fallback is not out of date
         if ($SourceDir -ne $appDir -and (Get-Content -LiteralPath $local -Raw -Encoding UTF8 -EA 0) -cne $text) {   # -cne: a change of capitals counts too
-            try { $null = New-Item -ItemType Directory -Force $appDir; Set-Content -LiteralPath $local $text -Encoding UTF8 -NoNewline -EA Stop } catch { }
+            try { Save-File $local $text } catch { }
         }
     } catch {
         $why = $_.Exception.Message -replace '\s+', ' '
@@ -722,7 +729,7 @@ function Show-Picker([bool]$open) {
     if ($open) { $PaletteBtn.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Hover') }
     else { $PaletteBtn.ClearValue([Windows.Controls.Border]::BackgroundProperty) }
 }
-function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -Force $appDir; Set-Content -LiteralPath $file $value -Encoding ASCII } catch { } }
+function Save-Pref($file, $value) { try { Save-File $file $value } catch { } }
 
 # ---------------------------------------------------------------- state and rendering
 # The bar is always in exactly one situation, $S.Mode; the screen (Render) and the keys both follow it:
@@ -737,10 +744,10 @@ function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -
 # $S.FolderPick keeps the list a folder or protocol was chosen from, so that Échap can go back to it.
 $S = @{ Mode = 'empty'; Sel = -1; Rd = $null; Where = $null; Folder = $null; Matches = @{}; Files = @(); Pick = $null; PickLabel = ''; PickTotal = 0; FolderPick = $null
         Recents = @(); Restore = $null; Visible = $false; Quitting = $false; Capture = $false; Dialog = $false
-        FilesLoading = $false; PendingButton = $null; Shown = 0; MsgText = ''; MsgErr = $false; HoverSaved = $null; EditIdx = -1; Notice = $null }
+        FilesLoading = $false; PendingButton = $null; Shown = 0; MsgText = ''; MsgErr = $false; HoverSaved = $null; EditIdx = -1; Notice = $null; FilesError = $false }
 # Restore: a recent item being shown again; FilesLoading: a folder's files are still being read; Shown counts the folders shown, to drop late
 # results; MsgText/MsgErr: the footer message (HoverSaved keeps it while a hover hint replaces it); EditIdx: the "Mes liens" line right-clicked;
-# Notice: a start-up message shown once in the footer (an update not applied, when the shortcut message already took the tray balloon)
+# FilesError: a folder's files could not be read; Notice: a start-up message shown once in the footer (an update not applied, when the shortcut message already took the tray balloon)
 $fg = [Windows.Controls.TextBlock]::ForegroundProperty
 
 function Set-Message($text, [switch]$IsError) {
@@ -802,7 +809,8 @@ function Render {
         }
         'loading' { Set-Message 'Chargement de la liste…' }
         'none' {   # nothing found because the locations could not be read: say so, not just "introuvable"
-            if ($projFail) { Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError } else { Set-Message '' }
+            $off = @($locations | Where-Object { $projFailed -contains $_.Name } | ForEach-Object { "$($_.Name) ($($_.Root))" })
+            if ($off.Count) { Set-Message "Emplacements inaccessibles : $($off -join ' ; ')" -IsError } else { Set-Message '' }
         }
         'protocol' {   # say which versions exist
             $v = @(if ($S.Folder.Docs.Pdf) { 'PDF' }; if ($S.Folder.Docs.Word) { 'Word' }) -join ' et '
@@ -814,6 +822,7 @@ function Render {
             })
             Set-Panel $(if ($n) { 'Autres fichiers du dossier' } else { '' }) $n
             if ($S.FilesLoading) { Set-Message (Join-Message 'Lecture des fichiers…' $(if ($S.FolderPick) { 'Échap pour revenir à la liste des dossiers' })) }
+            elseif ($S.FilesError) { Set-Message (Join-Message 'Impossible de lire les fichiers de ce dossier (accès refusé ou réseau indisponible)' $(if ($S.FolderPick) { 'Échap pour revenir à la liste des dossiers' })) -IsError }
             elseif ($S.FolderPick) { Set-Message (Join-Message 'Échap pour revenir à la liste des dossiers' $where) }
             elseif ($n) { Set-Message $where }
             elseif (@($S.Matches.Values | Where-Object { $_.Count }).Count) { Set-Message 'Pas d''autre fichier à la racine de ce dossier' }
@@ -913,10 +922,7 @@ function Add-Recent {   # called after something was opened from the item shown 
     # the same item, even if its file was renamed since: same key, or same search leading to the same folder and number
     $others = Read-Recents | Where-Object { -not ($_.Key -eq $item.Key -or ($_.Query -eq $item.Query -and ($_.Key -split '\|')[0] -eq $f.FullName -and $_.Number -eq $item.Number)) }
     $list = @($item) + @($others | ForEach-Object { $_.Time = $_.Time.ToString('o'); $_ })
-    try {
-        $null = New-Item -ItemType Directory -Force $appDir
-        ConvertTo-Json -InputObject @($list | Select-Object -First $recentMax) | Set-Content -LiteralPath $recentFile -Encoding UTF8 -EA Stop
-    } catch { }   # not worth an error message: the list is only a convenience
+    try { Save-File $recentFile (ConvertTo-Json -InputObject @($list | Select-Object -First $recentMax)) } catch { }   # not worth an error message: the list is only a convenience
 }
 
 function Get-Ago($t) {   # "il y a 5 min", "il y a 2 h", "hier", "lundi", "02/12"
@@ -1012,12 +1018,18 @@ function Update-FromInput {   # searches what was typed, then sets the mode
     Render
 }
 
+# Background work (a folder's files, the list of folders) runs on a small pool of workers opened once at start-up:
+# starting a new PowerShell for each read cost more time than the read itself on a fast network.
+$workers = [runspacefactory]::CreateRunspacePool(1, 4)
+$workers.Open()
+function New-Worker { $ps = [powershell]::Create(); $ps.RunspacePool = $workers; $ps }
+
 function Select-Folder($folder) {   # shows one folder or protocol; a folder's files are read in the background
-    $S.Folder = $folder; $S.Pick = $null; $S.Matches = @{}; $S.Files = @(); $S.Sel = -1; $S.PendingButton = $null; $S.Shown++
+    $S.Folder = $folder; $S.Pick = $null; $S.Matches = @{}; $S.Files = @(); $S.Sel = -1; $S.PendingButton = $null; $S.FilesError = $false; $S.Shown++
     if ($folder.Docs) { $S.Mode = 'protocol'; return Render }   # a protocol: its PDF and Word, no folder view
     $S.Mode = 'folder'
-    $ps = [powershell]::Create()
-    [void]$ps.AddScript({ param($path) try { ([IO.DirectoryInfo]$path).GetFiles() } catch { } }).AddArgument([string]$folder.FullName)
+    $ps = New-Worker
+    [void]$ps.AddScript({ param($path) try { ([IO.DirectoryInfo]$path).GetFiles() } catch { Write-Error 'illisible' } }).AddArgument([string]$folder.FullName)
     $job = @{ PS = $ps; Handle = $ps.BeginInvoke(); Shown = $S.Shown }
     if ($job.Handle.AsyncWaitHandle.WaitOne(250)) { return Complete-FolderFiles $job }   # the usual case: read at once, drawn in one go
     $S.FilesLoading = $true   # a slow folder: draw the header and the Dossier card now, the files when they arrive
@@ -1026,11 +1038,12 @@ function Select-Folder($folder) {   # shows one folder or protocol; a folder's f
 }
 
 function Complete-FolderFiles($job) {   # the files of a folder have been read: give the shortcuts theirs, list the others
-    $files = @()
-    try { $files = @($job.PS.EndInvoke($job.Handle)) } catch { }
+    $files = @(); $failed = $true
+    try { $files = @($job.PS.EndInvoke($job.Handle)); $failed = $job.PS.HadErrors } catch { }
     $job.PS.Dispose()
     if ($job.Shown -ne $S.Shown -or $S.Mode -ne 'folder') { return }   # another folder or search since: too late
     $S.FilesLoading = $false
+    $S.FilesError = $failed   # no permission, or the network dropped: said instead of "Aucun fichier"
     $all = @(Get-FolderFiles $files)
     for ($i = 0; $i -lt $buttons.Count; $i++) { if ($buttons[$i].Type -eq 'file') { $S.Matches[$i] = @(Find-Files $all $buttons[$i]) } }
     # files already reachable from a shortcut (Manip, Study Plan, Rapport final ...) are not listed again
@@ -1088,10 +1101,7 @@ function Read-MyLinks {
 }
 
 function Save-MyLinks {
-    try {
-        $null = New-Item -ItemType Directory -Force $appDir
-        ConvertTo-Json -InputObject @($myList) | Set-Content -LiteralPath $myLinksFile -Encoding UTF8 -EA Stop
-    } catch { Set-Message "Impossible d'enregistrer vos liens - $($_.Exception.Message)" -IsError }
+    try { Save-File $myLinksFile (ConvertTo-Json -InputObject @($myList)) } catch { Set-Message "Impossible d'enregistrer vos liens - $($_.Exception.Message)" -IsError }
     Build-MyLinks
 }
 
@@ -1262,11 +1272,11 @@ $editMenu = New-Menu @(
 
 # ---------------------------------------------------------------- search locations (SearchPaths): folder and document names, read in the background
 # Reading hundreds of folders on the NAS takes seconds, so it is done out of sight; typing then only searches this list.
-$projIndex = $null; $projIndexRoot = $null; $projFail = $false; $projJob = $null; $projStamp = [datetime]::MinValue
+$projIndex = $null; $projIndexRoot = $null; $projFailed = @(); $projJob = $null; $projStamp = [datetime]::MinValue
 
 function Start-ProjectScan {   # reads every location's folder names in the background (for codes and words)
     if (-not $scanSpec.Count -or $projJob) { return }
-    $ps = [powershell]::Create()
+    $ps = New-Worker
     [void]$ps.AddScript({
         param($spec)
         foreach ($line in $spec) {
@@ -1274,7 +1284,7 @@ function Start-ProjectScan {   # reads every location's folder names in the back
             $words = $words -eq '1'
             if ($kind -eq 'files') {   # documents in the location and in each subfolder (A, B ...), grouped by number
                 $groups = @{}
-                $dirs = @($root) + @(try { [IO.Directory]::GetDirectories($root) } catch { Write-Error "$name inaccessible" })
+                $dirs = @($root) + @(try { [IO.Directory]::GetDirectories($root) } catch { Write-Error "$name inaccessible" -TargetObject $name })
                 foreach ($dir in $dirs) {
                     try { $files = [IO.Directory]::GetFiles($dir) } catch { continue }
                     foreach ($f in $files) {
@@ -1313,7 +1323,7 @@ function Start-ProjectScan {   # reads every location's folder names in the back
                         }
                     } catch { }   # a client folder we may not open: skip it
                 }
-            } catch { Write-Error "$name inaccessible" }
+            } catch { Write-Error "$name inaccessible" -TargetObject $name }
         }
     }).AddArgument([string[]]$scanSpec)
     $script:projJob = @{ PS = $ps; Handle = $ps.BeginInvoke(); Root = $scanKey }
@@ -1327,7 +1337,7 @@ $scanTimer.Add_Tick({   # checks whether the background reading has finished
     $scanTimer.Stop()
     $found = @()
     try { $found = @($projJob.PS.EndInvoke($projJob.Handle)) } catch { }
-    $script:projFail = $projJob.PS.HadErrors -and -not $found.Count   # location unreachable
+    $script:projFailed = @($projJob.PS.Streams.Error | ForEach-Object { "$($_.TargetObject)" })   # names of the locations that could not be read
     $script:projIndex = @($found | Sort-Object Name | ForEach-Object { $_ | Add-Member -NotePropertyName Plain -NotePropertyValue (Get-Plain $_.Name) -PassThru })
     $script:projIndexRoot = $projJob.Root
     $projJob.PS.Dispose()
@@ -1365,6 +1375,7 @@ function Hide-Bar {
 function Show-Bar {
     if (-not $S.Visible) {
         Read-Config
+        if ($hotkey -ne $hkText) { [void]$window.Dispatcher.BeginInvoke([Action]{ Update-Hotkey }) }   # after this key press is over
         Update-ProjectIndex
         Build-Links
         Read-MyLinks
@@ -1430,6 +1441,15 @@ function Invoke-Button($i) {   # a shortcut card: open the folder, the one match
 }
 
 # ---------------------------------------------------------------- changing the shortcut (keyboard button)
+function Update-Hotkey {   # the shortcut in the shared settings changed (for people without their own): use it from now on,
+    if ($S.Capture -or $hotkey -eq $hkText) { return }   #   or keep the one that works if another program already has the new one
+    $h = Register-Hotkey $hotkey
+    if (-not $h) { $script:hotkey = $hkText; return }
+    if ($hk) { $hk.Dispose() }
+    $script:hk = $h; $script:hkText = $hotkey
+    Update-HotkeyLabels
+}
+
 function Update-HotkeyLabels {
     $KeyBtn.ToolTip = "Changer le raccourci (actuel : $hotkey)"
     if ($tray) { $tray.Text = "RD Browser ($hotkey)"; $miOpen.Text = "Ouvrir RD Browser`t$hotkey" }
@@ -1448,14 +1468,14 @@ function Complete-Capture($candidate, [switch]$Reset) {
     if ($candidate) {
         if ($h = Register-Hotkey $candidate) {
             $script:hk = $h
-            $script:hotkey = $candidate
+            $script:hotkey = $script:hkText = $candidate
             if ($Reset) { Remove-Item -LiteralPath $hotkeyFile -EA 0 } else { Save-Pref $hotkeyFile $candidate }
             Update-HotkeyLabels
             return Set-Message "Raccourci enregistré : $candidate"
         }
         Set-Message "Le raccourci $candidate est déjà utilisé par un autre programme. Cliquez à nouveau sur le clavier pour en choisir un autre." -IsError
     }
-    $script:hk = Register-Hotkey $hotkey   # put the current shortcut back
+    $script:hk = Register-Hotkey $hkText   # put the current shortcut back
 }
 
 # ---------------------------------------------------------------- events
@@ -1608,6 +1628,7 @@ $tray.Add_MouseClick({ param($src, $e) if ($e.Button -eq 'Left') { Show-Bar } })
 $tray.Visible = $true
 
 $hk = Register-Hotkey $hotkey
+$hkText = $hotkey   # the shortcut actually registered with Windows (or tried), to notice a change in the settings
 Update-HotkeyLabels
 if (-not $hk) {
     $tray.ShowBalloonTip(6000, 'RD Browser', "Le raccourci $hotkey n'a pas pu être activé (un autre programme l'utilise peut-être). Cliquez plutôt sur l'icône RD près de l'horloge, ou changez-le avec le bouton clavier de la barre.", 'Warning')

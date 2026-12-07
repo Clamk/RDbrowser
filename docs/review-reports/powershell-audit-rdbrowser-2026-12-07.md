@@ -7,7 +7,12 @@
 > - **Done:** K1 (BOM check, fingerprint of the copy, marker cleared, errors shown and the previous copy put back), K2, K4, K6, K9 (except the protocol refresh point, left as is), and the ✏️ items in section 9 (`$S.Kind`, the `On` style, `Get-Live`, all `$S` fields declared together).
 > - **Shortened:** the French usage notes at the top (now in the README only); the app icon is now drawn from the same kidney shape as the window (WPF) instead of a second, step-by-step copy; the spare "RD" tray icon is replaced by the standard Windows icon; the old setting names (`RDPath`, `RootPath`, `ClientPath`, `ProjectsPath`) and the old `Nouveautes.txt` location are removed. Without any settings file, the built-in defaults now include an RD location at `..`.
 > - **Kept on purpose:** the icon refresh at every start, because PCs whose `.ico` file still holds the old "RD" picture need it. The shared layout for the file list and the cards was also kept apart: on closer reading the two differ in almost every detail (size, fonts, colours when selected), so sharing would save under 10 lines and risk visible changes.
-> - **Not started:** K3, K5, K7, K8, safe writing of personal files (Phase 2).
+> - **Phase 2, done the same day (not yet tested on Windows):**
+>   - **K3:** one pool of up to 4 background workers, opened at start-up and shared by the folder reads and the list of folders.
+>   - **K5:** a changed shared shortcut is now registered at the next opening. If another program already has it, the old one stays.
+>   - **K7:** only the locations that could not be read are named. A folder that cannot be read says so, instead of "Aucun fichier".
+>   - **Safe saving:** every personal file of the PC, and the PC's copy of the settings, is written to a temporary copy and then swapped in (`Save-File`), always in UTF-8 with BOM.
+> - **Still open:** K8 (settings read from the NAS at each opening). It waits for a measurement on a PC away from the NAS, or for your answer on whether laptops are used off-site.
 
 ---
 

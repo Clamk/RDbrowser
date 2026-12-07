@@ -60,6 +60,7 @@ Each PC also keeps its own links, colours, shortcut and recent items in `%LOCALA
 | Red error with a line number | Typing mistake or old download: check step 2 |
 | "Réglages partagés illisibles" | Typing mistake in the settings file |
 | "Emplacements inaccessibles" | Wrong path in `SearchPaths`, or the NAS is unreachable |
+| "Impossible de lire les fichiers de ce dossier" | No permission on that folder, or the network dropped |
 
 **Security:** every PC runs the NAS's `RD_Bar.ps1`, so only one or two people should be able to edit that folder.
 
