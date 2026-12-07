@@ -1,7 +1,7 @@
 ﻿Décembre 2026
 
 • Recherche élargie : tapez un numéro de RD (7), de protocole (PR12), un code client (ALP2) ou un mot pour les protocoles (ELISA, western).
-• Dossier trouvé : des boutons compacts (Dossier, Manip, Study Plan, Rapport final : Ctrl+D, M, S, R), puis la liste des autres fichiers du dossier.
+• Dossier trouvé : à gauche, une colonne avec le dossier et ses fichiers clés (Manip, Study Plan, Rapport final : Ctrl+D, M, S, R), seulement ceux qui existent ; à droite, les autres fichiers du dossier.
 • Mes liens : ajoutez vos propres raccourcis avec « Ajouter un lien » (en bas des liens rapides). Clic droit sur un lien pour le renommer, le déplacer ou le supprimer.
 • Nouvelles icônes pour les liens rapides, et un rein comme icône de RD Browser.
 • Clic droit sur l'icône près de l'horloge : « Redémarrer » pour appliquer une mise à jour, « Nouveautés » pour relire ce message.

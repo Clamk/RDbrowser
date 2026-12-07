@@ -450,47 +450,46 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
             <TextBlock x:Name="RdName" FontSize="15" FontWeight="Bold"/>
             <TextBlock x:Name="RdPath" FontSize="12" Margin="10,0,0,1" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}"/>
           </DockPanel>
-          <!-- Action pills (Dossier, Manip, ...): one compact row for the found folder; greyed when there is nothing to open -->
-          <ItemsControl x:Name="Tiles" Grid.Row="3" Margin="0,10,0,0">
-            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <!-- Shortcut column (Dossier, Manip, ...) on the left, the white list on the right. Only what exists is shown;
+               with no shortcut (a list of folders to choose from) the column disappears and the list takes the whole width. -->
+          <Grid Grid.Row="3" Grid.RowSpan="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <ItemsControl x:Name="Tiles" Width="184" Margin="0,0,10,0" VerticalAlignment="Top">
             <ItemsControl.ItemTemplate><DataTemplate>
-              <Border x:Name="B" Height="30" Margin="0,0,5,5" Padding="8,0,6,0" CornerRadius="15" BorderThickness="1" Cursor="Hand" ToolTip="{Binding Tip}"
+              <Border x:Name="B" Height="44" Margin="0,0,0,6" Padding="6,0,8,0" CornerRadius="9" BorderThickness="1" Cursor="Hand" ToolTip="{Binding Tip}"
                       Background="{DynamicResource Box}" BorderBrush="{DynamicResource CardLine}">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <Path x:Name="P" Style="{StaticResource Ico}" Width="14" Height="14" Stroke="{DynamicResource Text}" Data="{Binding Geo}"/>
-                  <TextBlock x:Name="T" Text="{Binding Text}" Margin="5,0,0,1" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource Text}"/>
-                  <Border x:Name="N" Margin="5,0,0,0" Padding="5,0" CornerRadius="8" VerticalAlignment="Center" Background="{DynamicResource Line}">
-                    <TextBlock Text="{Binding Count}" FontSize="10" Foreground="{DynamicResource Text}"/>
+                <DockPanel>
+                  <Border x:Name="Q" Width="30" Height="30" CornerRadius="7" VerticalAlignment="Center" Background="{Binding Tint}">
+                    <Path Style="{StaticResource Ico}" Width="15" Height="15" Stroke="White" Data="{Binding Geo}"/>
                   </Border>
-                  <Border x:Name="K" Margin="5,0,0,0" Style="{StaticResource Kbd}" CornerRadius="3" Padding="4,0">
+                  <Border x:Name="K" DockPanel.Dock="Right" Margin="6,0,0,0" Style="{StaticResource Kbd}" CornerRadius="3" Padding="4,0">
                     <TextBlock x:Name="KT" Text="{Binding Hint}" FontSize="10" Foreground="{DynamicResource KbdText}"/>
                   </Border>
-                </StackPanel>
+                  <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="T" Text="{Binding Text}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text}"/>
+                    <TextBlock x:Name="S" Text="{Binding Sub}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}"/>
+                  </StackPanel>
+                </DockPanel>
               </Border>
               <DataTemplate.Triggers>
                 <Trigger SourceName="B" Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                <DataTrigger Binding="{Binding Folder}" Value="True"><Setter TargetName="Q" Property="Background" Value="{DynamicResource Accent}"/></DataTrigger>
                 <DataTrigger Binding="{Binding Sel}" Value="True">
                   <Setter TargetName="B" Property="Background" Value="{DynamicResource Sel}"/>
                   <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Sel}"/>
-                  <Setter TargetName="P" Property="Stroke" Value="{DynamicResource SelText}"/>
+                  <Setter TargetName="Q" Property="Background" Value="#2EFFFFFF"/>
                   <Setter TargetName="T" Property="Foreground" Value="{DynamicResource SelText}"/>
+                  <Setter TargetName="S" Property="Foreground" Value="{DynamicResource SelText}"/>
                   <Setter TargetName="K" Property="BorderBrush" Value="{DynamicResource SelKbd}"/>
                   <Setter TargetName="KT" Property="Foreground" Value="{DynamicResource SelText}"/>
                 </DataTrigger>
-                <DataTrigger Binding="{Binding On}" Value="False">
-                  <Setter TargetName="B" Property="Cursor" Value="Arrow"/>
-                  <Setter TargetName="B" Property="Background" Value="Transparent"/>
-                  <Setter TargetName="P" Property="Stroke" Value="{DynamicResource Dim}"/>
-                  <Setter TargetName="T" Property="Foreground" Value="{DynamicResource Dim}"/>
-                  <Setter TargetName="KT" Property="Foreground" Value="{DynamicResource Dim}"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Count}" Value=""><Setter TargetName="N" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <DataTrigger Binding="{Binding Sub}" Value=""><Setter TargetName="S" Property="Visibility" Value="Collapsed"/></DataTrigger>
                 <DataTrigger Binding="{Binding Hint}" Value=""><Setter TargetName="K" Property="Visibility" Value="Collapsed"/></DataTrigger>
               </DataTemplate.Triggers>
             </DataTemplate></ItemsControl.ItemTemplate>
           </ItemsControl>
           <!-- White panel: a title line with a count, then the folder's other files (or a list to choose from) -->
-          <Border x:Name="ListPanel" Grid.Row="4" Margin="0,7,0,0" Padding="4,4,4,6" VerticalAlignment="Top" CornerRadius="7" BorderThickness="1"
+          <Border x:Name="ListPanel" Grid.Column="1" Padding="4,4,4,6" VerticalAlignment="Top" CornerRadius="7" BorderThickness="1"
                   Background="{DynamicResource Box}" BorderBrush="{DynamicResource CardLine}">
             <DockPanel>
               <Border DockPanel.Dock="Top" Margin="0,0,0,3" Padding="10,6" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}">
@@ -535,6 +534,7 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
               </ItemsControl>
             </DockPanel>
           </Border>
+          </Grid>
         </Grid>
 
         <!-- Links rail: quick links and Mes liens (stops at the footer; the colour picker opens just above it) -->
@@ -788,40 +788,37 @@ function Render {
     Set-Panel $(if ($all.Count) { 'Autres fichiers du dossier' } else { '' }) $all.Count
 }
 
-function Build-Tiles([bool]$hidden) {   # one tile per set-up button; Entrée opens the folder while no file is highlighted
-    $Tiles.Visibility = if ($hidden) { 'Collapsed' } else { 'Visible' }
-    if ($S.Doc) {   # a protocol: PDF and Word pills; Entrée opens the PDF, or the Word when there is no PDF
+# colour of a shortcut's icon square, by file type (the folder uses the accent colour of the chosen scheme)
+$typeTints = @{ sheet = '#1E7A45'; doc = '#2B5CB8'; pdf = '#B42318'; slides = '#C2410C'; image = '#7A3E8C'; file = '#5B6A6A' }
+function New-Tile($i, $icon, $text, $sub, $tip, $sel, $hint, [switch]$Folder) {
+    [pscustomobject]@{ I = $i; Geo = $icons[$icon]; Text = $text; Sub = $sub; Tip = $tip; On = $true; Sel = [bool]$sel; Hint = $hint
+                       Folder = [bool]$Folder; Tint = $(if ($Folder) { '#00000000' } else { $typeTints[$icon] }) }
+}
+
+function Build-Tiles([bool]$hidden) {   # the shortcut column: only what exists; Entrée opens the folder while no file is highlighted
+    $Tiles.Visibility = if ($hidden -or -not $S.Folder) { 'Collapsed' } else { 'Visible' }
+    if ($S.Doc) {   # a protocol: its PDF and/or Word; Entrée opens the PDF, or the Word when there is no PDF
         $d = $S.Doc.Docs
         $Tiles.ItemsSource = @(
-            [pscustomobject]@{ I = 0; Geo = $icons.pdf; Text = 'PDF'; Sub = ''; Count = ''; On = [bool]$d.Pdf; Sel = [bool]$d.Pdf
-                               Tip = $(if ($d.Pdf) { "$($d.Pdf) (Entrée ou Ctrl+P)" } else { 'Pas de version PDF' }); Hint = $(if ($d.Pdf) { '↵' } else { 'P' }) }
-            [pscustomobject]@{ I = 1; Geo = $icons.doc; Text = 'Word'; Sub = ''; Count = ''; On = [bool]$d.Word; Sel = (-not $d.Pdf -and [bool]$d.Word)
-                               Tip = $(if ($d.Word) { "$($d.Word) ($(if (-not $d.Pdf) { 'Entrée ou ' })Ctrl+W)" } else { 'Pas de version Word' }); Hint = $(if (-not $d.Pdf -and $d.Word) { '↵' } else { 'W' }) }
+            if ($d.Pdf)  { New-Tile 0 'pdf' 'PDF' (Split-Path $d.Pdf -Leaf) "$($d.Pdf) (Entrée ou Ctrl+P)" $true '↵' }
+            if ($d.Word) { New-Tile 1 'doc' 'Word' (Split-Path $d.Word -Leaf) "$($d.Word) ($(if (-not $d.Pdf) { 'Entrée ou ' })Ctrl+W)" (-not $d.Pdf) $(if ($d.Pdf) { 'W' } else { '↵' }) }
         )
         return
     }
+    if (-not $S.Folder) { $Tiles.ItemsSource = $null; return }
     $Tiles.ItemsSource = @(for ($i = 0; $i -lt $buttons.Count; $i++) {
         $b = $buttons[$i]; $m = @($S.Matches[$i])
         if ($b.Type -notin 'folder', 'file') { continue }   # buttons of any other type are not set up yet: hidden
         $letter = if ($b.Shortcut) { "$($b.Shortcut)".ToUpper() } else { "$($i + 1)" }
         $key = "Ctrl+$letter"
         if ($b.Type -eq 'folder') {
-            $on = [bool]$S.Folder
-            $sel = $on -and $S.Sel -lt 0 -and -not $S.Pick
-            $geo = $icons.folder; $sub = if ($on) { 'Ouvrir' } else { '' }
-            $tip = 'Ouvrir le dossier dans l''Explorateur'
-        } else {
-            $on = $S.Folder -and $m.Count -gt 0
-            $sel = $false
-            $ext = @($b.Extensions)[0]; if (-not $ext) { $ext = '.xlsx' }
-            $geo = $icons[(Get-FileIcon $ext)]
-            $sub = if (-not $S.Folder) { '' } elseif ($m.Count -gt 1) { "$($m.Count) fichiers" } elseif ($m.Count) { $m[0].Name } else { 'aucun fichier' }
-            $tip = "Ouvrir le fichier $($b.Label) (nom contenant « $($b.Pattern) »)"
+            $sel = $S.Sel -lt 0 -and -not $S.Pick
+            New-Tile $i 'folder' $b.Label 'Ouvrir le dossier' "Ouvrir le dossier dans l'Explorateur ($(if ($sel) { 'Entrée ou ' })$key)" $sel $(if ($sel) { '↵' } else { $letter }) -Folder
+        } elseif ($m.Count) {   # a file button with nothing found is not shown at all
+            $sub = if ($m.Count -gt 1) { "$($m.Count) fichiers" } else { $m[0].Name }
+            $tip = "$sub · Ouvrir le fichier $($b.Label) ($key)"   # the full name, in case it is cut
+            New-Tile $i (Get-FileIcon $m[0].Extension) $b.Label $sub $tip $false $letter
         }
-        $tip = $(if ($sub) { "$sub · " }) + $tip + " ($(if ($sel) { 'Entrée ou ' })$key)"   # the file name lives in the tooltip
-        [pscustomobject]@{ I = $i; Geo = $geo; Text = $b.Label; Sub = $sub; Tip = $tip; On = [bool]$on; Sel = [bool]$sel
-                           Count = $(if ($S.Folder -and $m.Count -gt 1) { "$($m.Count)" } else { '' })
-                           Hint = $(if ($sel) { '↵' } else { $letter }) }
     })
 }
 
