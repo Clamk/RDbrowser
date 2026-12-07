@@ -50,7 +50,7 @@ Each PC also keeps its own links, colours, shortcut and recent items in `%LOCALA
 4. Go live: rename `RD_Bar.ps1` → `RD_Bar old.ps1`, then `RD_Bar New.ps1` → `RD_Bar.ps1`. PCs update at their next start, or straight away with Redémarrer. Delete `RD_Bar old.ps1` after a few days.
 
 **Going back:** put `RD_Bar old.ps1` back as `RD_Bar.ps1`.
-**Safety net:** a new version that refuses to start is undone on each PC within a minute, and a message near the clock says so. A file with a typing mistake is never installed.
+**Safety net:** a new version that refuses to start is undone on each PC within a minute, and a message near the clock says so. A file with a typing mistake, or not saved as UTF-8 with BOM (accents would be unreadable), is never installed; the reason is shown near the clock.
 
 ## Troubleshooting
 
@@ -60,6 +60,7 @@ Each PC also keeps its own links, colours, shortcut and recent items in `%LOCALA
 | Red error with a line number | Typing mistake or old download: check step 2 |
 | "Réglages partagés illisibles" | Typing mistake in the settings file |
 | "Emplacements inaccessibles" | Wrong path in `SearchPaths`, or the NAS is unreachable |
+| "Impossible de lire les fichiers de ce dossier" | No permission on that folder, or the network dropped |
 
 **Security:** every PC runs the NAS's `RD_Bar.ps1`, so only one or two people should be able to edit that folder.
 
