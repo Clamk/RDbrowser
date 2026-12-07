@@ -11,7 +11,7 @@ RD Browser is a small Windows tool: a search bar near the clock that finds RD fo
 | **Type** | Windows desktop tool (tray icon + search bar), installed per user |
 | **Language** | PowerShell 5.1, with WPF/WinForms for the interface and two small embedded C# helpers |
 | **Size** | 1 main script (`RD_Bar.ps1`, ~1,450 lines), 2 launchers (`Setup.cmd`, `Uninstall.cmd`), 1 settings file, 2 help/news text files |
-| **Tests** | None automated; tested by hand on Windows, plus a browser simulator of the interface |
+| **Tests** | None automated; tested by hand on Windows |
 
 How the parts fit: `Setup.cmd` copies `RD_Bar.ps1` to each PC (`%LOCALAPPDATA%\RD_Browser`) and creates start-up shortcuts. At each start, the bar compares its copy with the shared one on the NAS and adopts the shared one if it is newer and free of syntax errors. Settings (`RD_Browser.config.json`) and news (`Nouveautes.txt`) are read from the shared folder; each person's preferences (colours, shortcut, "Mes liens") stay on their own PC.
 

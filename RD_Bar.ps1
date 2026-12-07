@@ -4,12 +4,14 @@
 #   Entrée = action surlignée, Haut/Bas = déplacer, Ctrl+lettre/chiffre = actions, Alt+1..6 = liens, Alt+7..0 = mes liens, Échap = masquer.
 #   Recherche (SearchPaths) : un numéro (7, RD7, PR12) = dossier numéroté ; des lettres + un numéro (ALP2) = projet client ;
 #   des lettres seules (AL) = projets dont le code commence ainsi ; un mot (ELISA, 3 lettres ou plus) = dossiers dont le nom le contient.
-#   Dossier trouvé : une rangée de tuiles (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), puis les fichiers à sa racine
-#   rangés par type (Excel, Word, PDF, PowerPoint, images, autres). Entrée sans fichier surligné = ouvrir le dossier.
+#   Dossier trouvé : à gauche une colonne de raccourcis (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), seulement ceux
+#   qui existent ; à droite les autres fichiers de sa racine, rangés par type. Entrée sans fichier surligné = ouvrir le dossier.
+#   Récemment ouverts : case vide = les 4 derniers éléments ouverts sur ce PC (recents.json) ; Entrée le réaffiche dans la barre.
 #   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
 #   Nouveautés : Setup\Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
-#   Réglages : RD_Browser.config.json (relu à chaque ouverture). Mise à jour : copie partagée adoptée au démarrage si elle est valide.
+#   Réglages : RD_Browser.config.json (relu à chaque ouverture). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
+#   si elle ne démarre pas, l'ancienne est remise aussitôt (RD_Bar.previous.ps1, version_ok.txt, version_annulee.txt).
 param([switch]$Install, [switch]$Uninstall, [string]$SourceDir, [switch]$Welcome)
 
 $scriptDir = $PSScriptRoot
@@ -21,6 +23,7 @@ $themeFile  = Join-Path $appDir 'theme.txt'
 $schemeFile = Join-Path $appDir 'scheme.txt'
 $myLinksFile = Join-Path $appDir 'mes_liens.json'   # this person's own links ("Mes liens"), on this PC only
 $newsSeenFile = Join-Path $appDir 'nouveautes_vues.txt'   # which "Nouveautés" text this person has already seen
+$recentFile = Join-Path $appDir 'recents.json'   # the last items this person opened (shown when the box is empty), on this PC only
 $shortcuts  = 'Startup', 'Programs' | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) 'RD Browser.lnk' }
 
 function Get-RunArgs($script) { "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$script`" -SourceDir `"$SourceDir`"" }
@@ -207,24 +210,48 @@ if ($Uninstall) {
     return
 }
 
-# ---------------------------------------------------------------- self-update (only a copy that parses is adopted)
+# ---------------------------------------------------------------- self-update, with a way back
+# 1. A shared copy with typing mistakes is never adopted.
+# 2. When a new copy is adopted, the one it replaces is kept (RD_Bar.previous.ps1), and this version, which is known to work,
+#    waits until the new one says its window is up (version_ok.txt). If the new one stops before that, this one is put back
+#    at once and carries on, and that shared version is not tried again on this PC (version_annulee.txt) until the NAS file changes.
+$okFile     = Join-Path $appDir 'version_ok.txt'        # fingerprint of the last version that started fully on this PC
+$undoneFile = Join-Path $appDir 'version_annulee.txt'   # fingerprint of a shared version that did not start on this PC
+$previousCopy = Join-Path $appDir 'RD_Bar.previous.ps1'
+$selfHash = ''; try { $selfHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash } catch { }
 $shared = Join-Path $SourceDir 'RD_Bar.ps1'
 if ($SourceDir -ne $scriptDir -and (Test-Path -LiteralPath $shared)) {
     $candidate = Join-Path $appDir 'RD_Bar.new.ps1'
+    $busy = $null   # another bar already running (e.g. started twice): it keeps going, so no update now (this one stops below)
     try {
-        if ((Get-FileHash -LiteralPath $shared).Hash -ne (Get-FileHash -LiteralPath $PSCommandPath).Hash) {
+        $newHash = (Get-FileHash -LiteralPath $shared).Hash
+        if ($newHash -eq "$(Get-Content -LiteralPath $undoneFile -EA 0 | Select-Object -First 1)".Trim()) {
+            $updateRefused = "La dernière version de RD Browser n'a pas pu démarrer sur ce PC : la version précédente est gardée en attendant une correction."
+        }
+        elseif ($newHash -ne $selfHash -and -not [Threading.Mutex]::TryOpenExisting('Local\RD_Bar_Tray', [ref]$busy)) {
             Copy-Item -LiteralPath $shared $candidate -Force
             $errors = $null
             [void][Management.Automation.Language.Parser]::ParseFile($candidate, [ref]$null, [ref]$errors)
-            if (-not $errors) {
+            if ($errors) {   # keep this one, and say why near the clock once the bar is up
+                $updateRefused = "La nouvelle version de RD Browser n'a pas été installée : erreur ligne $($errors[0].Extent.StartLineNumber) - $($errors[0].Message)"
+            } else {
+                Copy-Item -LiteralPath $PSCommandPath $previousCopy -Force
                 Move-Item -LiteralPath $candidate $PSCommandPath -Force
-                Start-Process $psExe (Get-RunArgs $PSCommandPath) -WindowStyle Hidden
-                return
+                $newBar = Start-Process $psExe (Get-RunArgs $PSCommandPath) -WindowStyle Hidden -PassThru
+                $deadline = (Get-Date).AddSeconds(60)
+                while ((Get-Date) -lt $deadline -and -not $newBar.HasExited) {
+                    if ("$(Get-Content -LiteralPath $okFile -EA 0 | Select-Object -First 1)".Trim() -eq $newHash) { return }   # the new one is up
+                    Start-Sleep -Milliseconds 500
+                }
+                if ("$(Get-Content -LiteralPath $okFile -EA 0 | Select-Object -First 1)".Trim() -eq $newHash -or -not $newBar.HasExited) { return }   # up, or still starting on a slow network
+                # the new version stopped before its window was up: put this one back and carry on with it
+                Copy-Item -LiteralPath $previousCopy $PSCommandPath -Force
+                Set-Content -LiteralPath $undoneFile $newHash -Encoding ASCII
+                $updateRefused = "La nouvelle version de RD Browser n'a pas démarré sur ce PC : la version précédente a été remise. Prévenez la personne qui gère RD Browser."
             }
-            # the shared version has an error: keep this one, and say why near the clock once the bar is up
-            $updateRefused = "La nouvelle version de RD Browser n'a pas été installée : erreur ligne $($errors[0].Extent.StartLineNumber) - $($errors[0].Message)"
         }
     } catch { }
+    if ($busy) { $busy.Dispose() }
     Remove-Item -LiteralPath $candidate -Force -EA 0
 }
 
@@ -262,12 +289,12 @@ function Get-Query($text) {
 
 function Find-NumberedFolder($loc, $number) {   # PR12 finds PR012, PR12, PR-012, "PR012 Lyse cellulaire"; not PR0121
     $rx = '^' + [regex]::Escape($loc.Prefix) + '[\s_-]*0*' + $number + '(?!\d)'
-    # first the list read in the background (instant); the NAS itself only for a folder created since (under a minute ago)
+    # Only the list read in the background (instant). The NAS is never asked while typing: that listed the whole folder
+    # at each key, and froze the bar on a slow network. If the list is over a minute old, a new one is read; the caller
+    # shows "Chargement…" and searches again when it arrives (so a folder created a moment ago is still found).
     $known = $projIndex | Where-Object { $_.Loc -eq $loc.Name -and -not $_.Docs -and $_.Name -match $rx } | Select-Object -First 1
     if ($known) { return $known }
-    $exact = Join-Path $loc.Root ('{0}{1:D3}' -f $loc.Prefix, $number)
-    if (Test-Path -LiteralPath $exact -PathType Container) { return Get-Item -LiteralPath $exact }
-    Get-ChildItem -LiteralPath $loc.Root -Directory -EA 0 | Where-Object Name -match $rx | Select-Object -First 1
+    if ($null -eq $projIndex -or ((Get-Date) - $projStamp).TotalSeconds -ge 60) { Start-ProjectScan }
 }
 
 function Find-Files($files, $btn) {   # among the folder's files, those a button looks for (newest first)
@@ -450,6 +477,44 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
             <TextBlock x:Name="RdName" FontSize="15" FontWeight="Bold"/>
             <TextBlock x:Name="RdPath" FontSize="12" Margin="10,0,0,1" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}"/>
           </DockPanel>
+          <!-- Empty box: the last items opened on this PC (RD folders, protocols, client projects), the first one highlighted -->
+          <StackPanel x:Name="RecentPanel" Grid.Row="2" Margin="0,12,0,0" Visibility="Collapsed">
+            <DockPanel Margin="4,0,4,6">
+              <TextBlock DockPanel.Dock="Right" Text="↑ ↓ puis Entrée" FontSize="11" Foreground="{DynamicResource Muted}"/>
+              <TextBlock Text="RÉCEMMENT OUVERTS" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource Muted}"/>
+            </DockPanel>
+            <ItemsControl x:Name="RecentList">
+              <ItemsControl.ItemTemplate><DataTemplate>
+                <Border x:Name="B" Height="42" Margin="0,0,0,6" Padding="6,0,10,0" CornerRadius="9" BorderThickness="1" Cursor="Hand" ToolTip="{Binding Tip}"
+                        Background="{DynamicResource Box}" BorderBrush="{DynamicResource CardLine}">
+                  <DockPanel>
+                    <Border x:Name="Q" Width="30" Height="30" CornerRadius="7" VerticalAlignment="Center" Background="{Binding Tint}">
+                      <Path Style="{StaticResource Ico}" Width="15" Height="15" Stroke="White" Data="{Binding Geo}"/>
+                    </Border>
+                    <Border x:Name="K" DockPanel.Dock="Right" Margin="10,0,0,0" Style="{StaticResource Kbd}">
+                      <TextBlock x:Name="KT" Text="{Binding Hint}" FontSize="11" Foreground="{DynamicResource KbdText}"/>
+                    </Border>
+                    <TextBlock x:Name="S" DockPanel.Dock="Right" Text="{Binding Sub}" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+                    <TextBlock x:Name="T" Text="{Binding Text}" Margin="10,0,0,0" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text}"/>
+                  </DockPanel>
+                </Border>
+                <DataTemplate.Triggers>
+                  <Trigger SourceName="B" Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                  <DataTrigger Binding="{Binding Folder}" Value="True"><Setter TargetName="Q" Property="Background" Value="{DynamicResource Accent}"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Sel}" Value="True">
+                    <Setter TargetName="B" Property="Background" Value="{DynamicResource Sel}"/>
+                    <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Sel}"/>
+                    <Setter TargetName="Q" Property="Background" Value="#2EFFFFFF"/>
+                    <Setter TargetName="T" Property="Foreground" Value="{DynamicResource SelText}"/>
+                    <Setter TargetName="S" Property="Foreground" Value="{DynamicResource SelText}"/>
+                    <Setter TargetName="K" Property="BorderBrush" Value="{DynamicResource SelKbd}"/>
+                    <Setter TargetName="KT" Property="Foreground" Value="{DynamicResource SelText}"/>
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Hint}" Value=""><Setter TargetName="K" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
           <!-- Shortcut column (Dossier, Manip, ...) on the left, the white list on the right. Only what exists is shown;
                with no shortcut (a list of folders to choose from) the column disappears and the list takes the whole width. -->
           <Grid Grid.Row="3" Grid.RowSpan="2" Margin="0,10,0,0">
@@ -599,7 +664,7 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
   </Grid>
 </Window>
 '@)
-foreach ($n in 'Box', 'Header', 'RdName', 'RdPath', 'Message', 'Tiles', 'ListPanel', 'PanelTitle', 'PanelCount', 'Rows', 'Links', 'LinksTitle', 'MyLinks', 'AddLink', 'ThemeBtn', 'ThemeIco', 'KeyBtn', 'Cog',
+foreach ($n in 'Box', 'Header', 'RdName', 'RdPath', 'Message', 'RecentPanel', 'RecentList', 'Tiles','ListPanel', 'PanelTitle', 'PanelCount', 'Rows', 'Links', 'LinksTitle', 'MyLinks', 'AddLink', 'ThemeBtn', 'ThemeIco', 'KeyBtn', 'Cog',
               'PaletteBtn', 'Picker', 'Swatches', 'SchemeName') {
     Set-Variable $n $window.FindName($n)
 }
@@ -709,7 +774,8 @@ function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -
 
 # ---------------------------------------------------------------- state and rendering
 $S = @{ Sel = -1; Rd = $null; Kind = $null; Where = $null; Folder = $null; Matches = @{}; Files = @(); Pick = $null; PickKind = $null; PickLabel = ''; FolderPick = $null
-        Loading = $false; Visible = $false; Quitting = $false; Capture = $false; Dialog = $false }
+        Loading = $false; Visible = $false; Quitting = $false; Capture = $false; Dialog = $false
+        Recents = @(); RecentMode = $false; Restore = $null }   # RecentMode: empty box showing the recent items; Restore: the one being reshown
 $fg = [Windows.Controls.TextBlock]::ForegroundProperty
 
 function Set-Message($text, [switch]$IsError) {
@@ -721,6 +787,7 @@ function Set-Message($text, [switch]$IsError) {
 
 # Indexes of the rows that can be used right now
 function Get-Live {
+    if ($S.RecentMode) { return 0..($S.Recents.Count - 1) }
     if ($S.Pick) { return 0..($S.Pick.Count - 1) }
     if ($S.Folder -and $S.Files.Count) { 0..($S.Files.Count - 1) }   # the folder's files
 }
@@ -743,6 +810,8 @@ function Render {
     $RdName.Text = if ($S.Folder) { $S.Folder.Name } elseif ($ok) { $S.Rd } else { "$($S.Rd) introuvable" }
     $RdName.SetResourceReference($fg, $(if ($ok) { 'Text' } else { 'Error' }))
     $RdPath.Text = if ($S.Folder) { $S.Folder.FullName } else { "dans $($S.Where)" }
+    $RecentPanel.Visibility = if ($S.RecentMode) { 'Visible' } else { 'Collapsed' }
+    $RecentList.ItemsSource = if ($S.RecentMode) { @(for ($i = 0; $i -lt $S.Recents.Count; $i++) { New-RecentCard $i $S.Recents[$i] }) }
     Build-Tiles $pickingFolder
     if ($S.Pick) {   # a list to choose from: folders (several projects) or files (several Manip...)
         $n = $S.Pick.Count
@@ -767,7 +836,7 @@ function Render {
     if (-not $S.Rd -and $configError) { Set-Message $configError -IsError }   # settings problem: say it where people look
     elseif (-not $S.Rd) { Set-Message $hint }
     elseif ($S.Loading) { Set-Message 'Chargement de la liste…' }
-    elseif ($S.Kind -in 'project', 'word' -and $projFail) { Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError }
+    elseif ($projFail -and -not $S.Folder) {   # nothing found because the locations could not be read: say so, not just "introuvable" Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError }
     else { Set-Message '' }
     $all = @(for ($j = 0; $j -lt $S.Files.Count; $j++) {   # the folder's own files, by type (icon only)
         $f = $S.Files[$j]
@@ -822,6 +891,69 @@ function Build-Tiles([bool]$hidden) {   # the shortcut column: only what exists;
     })
 }
 
+# ---------------------------------------------------------------- "Récemment ouverts": the last items opened on this PC
+# An item is remembered when something is opened from it (the folder, one of its files, a protocol's PDF or Word).
+# What is kept: what was typed (to find it again), its name and kind, and when. Nothing is read on the NAS to draw the list.
+$recentMax = 4
+function Get-RecentKey($f) { "$($f.FullName)|$($f.Name)" }   # protocols share their folder, so the name is part of the key
+
+function Read-Recents {
+    $json = $null
+    try { $json = Get-Content -LiteralPath $recentFile -Raw -Encoding UTF8 -EA Stop | ConvertFrom-Json } catch { }
+    $list = foreach ($r in $json) {
+        $t = [datetime]::MinValue
+        try { $t = [datetime]::Parse("$($r.Time)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind') } catch { }
+        if ("$($r.Query)".Trim() -and "$($r.Key)") {
+            [pscustomobject]@{ Query = "$($r.Query)"; Key = "$($r.Key)"; Name = "$($r.Name)"; Kind = "$($r.Kind)"; Where = "$($r.Where)"; Time = $t }
+        }
+    }
+    @($list | Select-Object -First $recentMax)
+}
+
+function Add-Recent {   # called after something was opened from the item shown in the bar
+    if (-not ($S.Folder -and $Box.Text.Trim())) { return }
+    $f = $S.Folder
+    $item = [pscustomobject]@{ Query = $Box.Text.Trim(); Key = (Get-RecentKey $f); Name = $f.Name
+                               Kind = $(if ($f.Docs) { 'protocol' } elseif ($f.Code) { 'client' } else { 'folder' })
+                               Where = "$($f.Enterprise)"; Time = (Get-Date).ToString('o') }
+    $list = @($item) + @(Read-Recents | Where-Object { $_.Key -ne $item.Key } | ForEach-Object { $_.Time = $_.Time.ToString('o'); $_ })
+    try {
+        $null = New-Item -ItemType Directory -Force $appDir
+        ConvertTo-Json -InputObject @($list | Select-Object -First $recentMax) | Set-Content -LiteralPath $recentFile -Encoding UTF8 -EA Stop
+    } catch { }   # not worth an error message: the list is only a convenience
+}
+
+function Get-Ago($t) {   # "il y a 5 min", "il y a 2 h", "hier", "lundi", "02/12"
+    if ($t -eq [datetime]::MinValue) { return '' }
+    $now = Get-Date; $d = $now - $t
+    if ($d.TotalMinutes -lt 1) { return "à l'instant" }
+    if ($d.TotalHours -lt 1) { return "il y a $([math]::Floor($d.TotalMinutes)) min" }
+    if ($t.Date -eq $now.Date) { return "il y a $([math]::Floor($d.TotalHours)) h" }
+    if ($t.Date -eq $now.Date.AddDays(-1)) { return 'hier' }
+    if ($d.TotalDays -lt 7) { return $t.ToString('dddd', [Globalization.CultureInfo]'fr-FR') }
+    $t.ToString('dd/MM')
+}
+
+function New-RecentCard($i, $r) {   # one card of the list: icon by kind, name, then kind and time
+    $sel = $i -eq $S.Sel
+    $ago = Get-Ago $r.Time
+    $icon, $tint, $sub = switch ($r.Kind) {
+        'protocol' { 'doc', '#9A5B00', (@('protocole', $ago) -ne '' -join ' · ') }
+        'client'   { 'folder', '#5B4BA8', (@($r.Where, $ago) -ne '' -join ' · ') }
+        default    { 'folder', '#00000000', $ago }
+    }
+    [pscustomobject]@{ I = $i; Geo = $icons[$icon]; Text = $r.Name; Sub = $sub; Tip = "Tapé : $($r.Query)"; Sel = [bool]$sel
+                       Hint = $(if ($sel) { 'Entrée' } else { '' }); Folder = ($r.Kind -notin 'protocol', 'client'); Tint = $tint }
+}
+
+function Open-Recent($i) {   # shows the item in the bar again, as if its code had been typed
+    $r = @($S.Recents)[$i]
+    if (-not $r) { return }
+    $S.Restore = $r
+    $Box.Text = $r.Query   # starts the search (Update-FromInput), which then picks this item if several are found
+    $Box.CaretIndex = $Box.Text.Length
+}
+
 function Get-Plain($text) {   # lower case without accents, so "stabilite" finds "Stabilité"
     $d = "$text".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD)
     -join ($d.ToCharArray() | Where-Object { [Globalization.CharUnicodeInfo]::GetUnicodeCategory($_) -ne 'NonSpacingMark' })
@@ -840,11 +972,15 @@ function Find-ByWords($text) {   # ELISA finds "PR012 ELISA IL-6" ... in the loc
 
 function Update-FromInput {
     $S.Pick = $null; $S.PickKind = $null; $S.FolderPick = $null; $S.Folder = $null; $S.Loading = $false
+    $S.RecentMode = -not $Box.Text.Trim() -and @($S.Recents).Count -gt 0
     $q = Get-Query $Box.Text
     $S.Kind = $q.Kind; $S.Rd = $q.Label; $S.Where = $root
     if ($q.Kind -eq 'rd') {
         $S.Where = $q.Loc.Root
-        if (-not $q.Loc.Files) { $S.Folder = Find-NumberedFolder $q.Loc $q.Number }
+        if (-not $q.Loc.Files) {
+            $S.Folder = Find-NumberedFolder $q.Loc $q.Number
+            if (-not $S.Folder -and $projJob) { $S.Loading = $true }   # not in the list, but a new one is being read: look again when it arrives
+        }
         elseif ($null -eq $projIndex) { $S.Loading = $true; Start-ProjectScan }
         else {   # PR12: the protocol(s) numbered 12, in any subfolder
             $found = @($projIndex | Where-Object { $_.Docs -and $_.Loc -eq $q.Loc.Name -and $_.Number -eq $q.Number } | Sort-Object Enterprise)
@@ -868,6 +1004,15 @@ function Update-FromInput {
             elseif ($found.Count -gt 1) { $S.Pick = @($found | Select-Object -First $projListMax); $S.PickKind = 'folder'; $S.PickTotal = $found.Count }
         }
     }
+    # a recent item being shown again: if its search gives a list, open the one that was used (Échap goes back to the list)
+    $r = $S.Restore
+    if ($r -and -not $S.Loading) {
+        $S.Restore = $null
+        if ($S.PickKind -eq 'folder' -and $Box.Text.Trim() -eq $r.Query) {
+            $k = [array]::IndexOf(@($S.Pick | ForEach-Object { Get-RecentKey $_ }), $r.Key)
+            if ($k -ge 0) { $S.FolderPick = $S.Pick; $S.Pick = $null; $S.PickKind = $null; $S.Folder = $S.FolderPick[$k] }
+        }
+    }
     Select-Folder $S.Folder
 }
 
@@ -881,7 +1026,7 @@ function Select-Folder($folder) {   # reads the chosen folder's files, gives the
     # files already reachable from a tile (Manip, Study Plan, Rapport final ...) are not listed again below the tiles
     $onTiles = @($S.Matches.Values | ForEach-Object { $_ } | ForEach-Object { $_.FullName })
     $S.Files = @($all | Where-Object { $onTiles -notcontains $_.FullName })
-    $S.Sel = if ($S.Pick) { 0 } else { -1 }
+    $S.Sel = if ($S.Pick -or $S.RecentMode) { 0 } else { -1 }   # first line of a list, or first recent item, highlighted
     Render
 }
 
@@ -890,7 +1035,7 @@ function Move-Sel($step) {
     if (-not $live.Count) { return }
     $idx = [array]::IndexOf($live, $S.Sel)
     if ($idx -lt 0) { $S.Sel = $live[$(if ($step -gt 0) { 0 } else { $live.Count - 1 })] }
-    elseif (-not $S.Pick -and ($idx + $step -lt 0 -or $idx + $step -ge $live.Count)) { $S.Sel = -1 }   # past either end: back to the tiles (Entrée = folder)
+    elseif (-not ($S.Pick -or $S.RecentMode) -and ($idx + $step -lt 0 -or $idx + $step -ge $live.Count)) { $S.Sel = -1 }   # past either end: back to the tiles (Entrée = folder)
     else { $S.Sel = $live[($idx + $step + $live.Count) % $live.Count] }
     Render
 }
@@ -1207,6 +1352,7 @@ function Show-Bar {
         Build-Links
         Read-MyLinks
         Build-MyLinks
+        $S.Recents = @(Read-Recents)
         if ($Box.Text) { $Box.Text = '' } else { Update-FromInput }
         $area = [Windows.SystemParameters]::WorkArea
         $window.Left = $area.Left + ($area.Width - $window.Width) / 2
@@ -1218,9 +1364,9 @@ function Show-Bar {
     [void]$Box.Focus()
 }
 
-function Open-Target($path) {
+function Open-Target($path, [switch]$Remember) {   # -Remember: also add the item shown in the bar to "Récemment ouverts"
     $path = [Environment]::ExpandEnvironmentVariables($path)
-    try { Start-Process -FilePath $path -EA Stop; Hide-Bar }
+    try { Start-Process -FilePath $path -EA Stop; if ($Remember) { Add-Recent }; Hide-Bar }
     catch { Set-Message "Impossible d'ouvrir $path - $($_.Exception.Message)" -IsError }
 }
 
@@ -1239,22 +1385,22 @@ function Invoke-Row($i) {
         $S.FolderPick = $S.Pick; $S.Pick = $null; $S.PickKind = $null
         return Select-Folder $S.FolderPick[$i]
     }
-    if ($S.Pick) { return Open-Target $S.Pick[$i].FullName }
-    if (@(Get-Live) -contains $i) { Open-Target $S.Files[$i].FullName }   # one of the folder's files
+    if ($S.Pick) { return Open-Target $S.Pick[$i].FullName -Remember }
+    if (@(Get-Live) -contains $i) { Open-Target $S.Files[$i].FullName -Remember }   # one of the folder's files
 }
 
 function Open-Doc($which) {   # a protocol's PDF or Word; 'default' = the PDF, else the Word
     $d = $S.Doc.Docs
     $path = switch ($which) { 'pdf' { $d.Pdf } 'word' { $d.Word } default { if ($d.Pdf) { $d.Pdf } else { $d.Word } } }
-    if ($path) { Open-Target $path }
+    if ($path) { Open-Target $path -Remember }
 }
 
 function Invoke-Button($i) {   # a tile: open the folder, the one matching file, or the list of matching files
     if ($S.Doc) { return Open-Doc $(if ($i -eq 0) { 'pdf' } else { 'word' }) }
     if (-not $S.Folder) { return }
     $m = @($S.Matches[$i])
-    if ($buttons[$i].Type -eq 'folder') { Open-Target $S.Folder.FullName }
-    elseif ($m.Count -eq 1) { Open-Target $m[0].FullName }
+    if ($buttons[$i].Type -eq 'folder') { Open-Target $S.Folder.FullName -Remember }
+    elseif ($m.Count -eq 1) { Open-Target $m[0].FullName -Remember }
     elseif ($m.Count -gt 1) { $S.Pick = $m; $S.PickLabel = $buttons[$i].Label; $S.Sel = 0; Render }
 }
 
@@ -1290,6 +1436,7 @@ function Complete-Capture($candidate, [switch]$Reset) {
 # ---------------------------------------------------------------- events
 $Box.Add_TextChanged({ Update-FromInput })
 $Rows.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.On) { Invoke-Row $d.I } })
+$RecentList.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($null -ne $d.I) { Open-Recent $d.I } })
 $Tiles.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.On) { Invoke-Button $d.I } })
 $Rows.Add_PreviewMouseWheel({ param($src, $e) if ($S.Pick -or $S.Folder) { $e.Handled = $true; Move-Sel $(if ($e.Delta -gt 0) { -1 } else { 1 }) } })   # scroll long lists
 $Links.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.Path) { Open-Target $d.Path } })
@@ -1359,7 +1506,11 @@ $window.Add_PreviewKeyDown({
         }
         'Down'   { return Move-Sel 1 }
         'Up'     { return Move-Sel -1 }
-        'Return' { if ($S.Sel -ge 0) { Invoke-Row $S.Sel } elseif ($S.Doc) { Open-Doc 'default' } elseif ($S.Folder) { Open-Target $S.Folder.FullName }; return }
+        'Return' {
+            if ($S.RecentMode) { Open-Recent $S.Sel }
+            elseif ($S.Sel -ge 0) { Invoke-Row $S.Sel } elseif ($S.Doc) { Open-Doc 'default' } elseif ($S.Folder) { Open-Target $S.Folder.FullName -Remember }
+            return
+        }
     }
     $digit = if ($key -match '^(D|NumPad)(\d)$') { [int]$Matches[2] }
     if ($null -ne $digit -and $mods -eq 'Alt') {   # Alt+1..6 = shared links, Alt+7 8 9 0 = the first 4 of "Mes liens"
@@ -1456,6 +1607,7 @@ if (-not $hk) {
     $tray.ShowBalloonTip(5000, 'RD Browser est prêt', "Appuyez sur $hotkey n'importe où pour l'ouvrir. Il reste ici, près de l'horloge.", 'Info')
 }
 
+Save-Pref $okFile $selfHash   # this version started fully on this PC (an update waits for this before letting go; see self-update)
 Update-ProjectIndex   # start reading the project folders now, so the list is ready at first use
 [void]$window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{ try { Show-News -IfNew } catch { } })
 [System.Windows.Threading.Dispatcher]::Run()
