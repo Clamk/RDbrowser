@@ -6,6 +6,8 @@
 #   des lettres seules (AL) = projets dont le code commence ainsi ; un mot (ELISA, 3 lettres ou plus) = dossiers dont le nom le contient.
 #   Dossier trouvé : à gauche une colonne de raccourcis (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), seulement ceux
 #   qui existent ; à droite les autres fichiers de sa racine, rangés par type. Entrée sans fichier surligné = ouvrir le dossier.
+#   Une touche sans fichier à ouvrir fait clignoter la case (les fichiers absents ne sont jamais nommés).
+#   Mode d'emploi et réglages : README.md ; mises à jour, tests et dépannage : docs/MAINTENANCE.md (dans le dépôt GitHub).
 #   Récemment ouverts : case vide = les 4 derniers éléments ouverts sur ce PC (recents.json) ; Entrée le réaffiche dans la barre.
 #   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
 #   Nouveautés : Setup\Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
