@@ -12,6 +12,26 @@
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
 #   Réglages : RD_Browser.config.json (relu à chaque ouverture). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
 #   si elle ne démarre pas, l'ancienne est remise aussitôt (RD_Bar.previous.ps1, version_ok.txt, version_annulee.txt).
+#
+# Contents (each section starts with a line "# ------ name"):
+#   application icon .......... the kidney icon, drawn at each size for the shortcuts
+#   install / uninstall ....... Setup.cmd and Uninstall.cmd come here (-Install, -Uninstall)
+#   self-update ............... adopts the shared RD_Bar.ps1, and puts the previous one back if the new one fails to start
+#   single instance ........... a second bar started by mistake closes at once
+#   RD lookup ................. what was typed -> which location and number; a folder's files
+#   global shortcut ........... the key that opens the bar from anywhere
+#   window .................... the window's layout (XAML)
+#   colours ................... light/dark mode and colour schemes
+#   state and rendering ....... the bar's situation ($S.Mode) and drawing it
+#   cards ..................... the shortcut column (one card design, shared with recent items)
+#   "Récemment ouverts" ....... the last items opened on this PC
+#   "Mes liens" ............... each person's own links
+#   "Nouveautés" .............. what's new, shown once
+#   search locations .......... the background list of folders and protocols
+#   actions ................... opening things; what Entrée and the shortcut keys do
+#   changing the shortcut ..... the keyboard button
+#   events .................... mouse and keyboard
+#   tray icon and menu ........ the icon near the clock, Quitter and Redémarrer
 param([switch]$Install, [switch]$Uninstall, [string]$SourceDir, [switch]$Welcome)
 
 $scriptDir = $PSScriptRoot
@@ -320,9 +340,8 @@ function Get-FileIcon($ext) {   # icon name for a file extension
     $t = Get-FileType ([pscustomobject]@{ Extension = $ext })
     if ($t -lt $fileTypes.Count) { $fileTypes[$t].Icon } else { 'file' }
 }
-function Get-FolderFiles($folder) {   # attributes 6 = Hidden (2) + System (4): such files are left out
-    Get-ChildItem -LiteralPath $folder.FullName -File -EA 0 |
-        Where-Object { $_.Name -notlike '~$*' -and ([int]$_.Attributes -band 6) -eq 0 } |
+function Get-FolderFiles($files) {   # the files worth showing, by type; attributes 6 = Hidden (2) + System (4): such files are left out
+    $files | Where-Object { $_.Name -notlike '~$*' -and ([int]$_.Attributes -band 6) -eq 0 } |
         Sort-Object @{ Expression = { Get-FileType $_ } }, @{ Expression = 'LastWriteTime'; Descending = $true }
 }
 
@@ -490,7 +509,7 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
         <!-- Search box (accent underline), RD header, action tiles, list of files or folders -->
         <Grid Margin="14,14,12,10">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-          <Grid Height="44">
+          <Grid x:Name="SearchArea" Height="44">
             <Border CornerRadius="6" BorderThickness="1" Background="{DynamicResource Box}" BorderBrush="{DynamicResource CardLine}"/>
             <Border Height="2" VerticalAlignment="Bottom" CornerRadius="0,0,6,6" Background="{DynamicResource Accent}"/>
             <DockPanel Margin="12,0">
@@ -635,7 +654,7 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
   </Grid>
 </Window>
 '@)
-foreach ($n in 'Box', 'Header', 'RdName', 'RdPath', 'Message', 'RecentPanel', 'RecentList', 'Tiles','ListPanel', 'PanelTitle', 'PanelCount', 'Rows', 'Links', 'LinksTitle', 'MyLinks', 'AddLink', 'ThemeBtn', 'ThemeIco', 'KeyBtn', 'Cog',
+foreach ($n in 'Box', 'SearchArea', 'Header', 'RdName', 'RdPath', 'Message', 'RecentPanel', 'RecentList', 'Tiles','ListPanel', 'PanelTitle', 'PanelCount', 'Rows', 'Links', 'LinksTitle', 'MyLinks', 'AddLink', 'ThemeBtn', 'ThemeIco', 'KeyBtn', 'Cog',
               'PaletteBtn', 'Picker', 'Swatches', 'SchemeName') {
     Set-Variable $n $window.FindName($n)
 }
@@ -749,13 +768,15 @@ function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -
 #   recent        box empty: the last items opened ($S.Recents), the first one highlighted
 #   loading       the list of folders is being read; the search runs again when it arrives
 #   none          nothing found for what was typed
-#   folder        one folder found ($S.Folder): shortcut column + its other files ($S.Files)
+#   folder        one folder found ($S.Folder): shortcut column + its other files ($S.Files); while $S.FilesLoading, only the Dossier card
 #   protocol      one protocol found ($S.Folder, its PDF and Word in .Docs): PDF and Word cards
 #   chooseFolder  several folders or protocols found ($S.Pick): choose one
 #   chooseFile    several files for one shortcut, e.g. two Manip ($S.Pick): choose one; Échap goes back to the folder
 # $S.FolderPick keeps the list a folder or protocol was chosen from, so that Échap can go back to it.
 $S = @{ Mode = 'empty'; Sel = -1; Rd = $null; Kind = $null; Where = $null; Folder = $null; Matches = @{}; Files = @(); Pick = $null; PickLabel = ''; PickTotal = 0; FolderPick = $null
-        Recents = @(); Restore = $null; Visible = $false; Quitting = $false; Capture = $false; Dialog = $false }   # Restore: a recent item being shown again
+        Recents = @(); Restore = $null; Visible = $false; Quitting = $false; Capture = $false; Dialog = $false
+        FilesLoading = $false; PendingButton = $null; Shown = 0 }   # Restore: a recent item being shown again; FilesLoading: a folder's files are
+                                                                     # still being read; Shown counts the folders shown, to drop late results
 $fg = [Windows.Controls.TextBlock]::ForegroundProperty
 
 function Set-Message($text, [switch]$IsError) {
@@ -828,7 +849,8 @@ function Render {
                 $f = $S.Files[$i]; New-Row $i $icons[(Get-FileIcon $f.Extension)] $f.Name $f.LastWriteTime.ToString('yyyy-MM-dd')
             })
             Set-Panel $(if ($n) { 'Autres fichiers du dossier' } else { '' }) $n
-            if ($S.FolderPick) { Set-Message (Join-Message 'Échap pour revenir à la liste des dossiers' $where) }
+            if ($S.FilesLoading) { Set-Message (Join-Message 'Lecture des fichiers…' $(if ($S.FolderPick) { 'Échap pour revenir à la liste des dossiers' })) }
+            elseif ($S.FolderPick) { Set-Message (Join-Message 'Échap pour revenir à la liste des dossiers' $where) }
             elseif ($n) { Set-Message $where }
             elseif (@($S.Matches.Values | Where-Object { $_.Count }).Count) { Set-Message 'Pas d''autre fichier à la racine de ce dossier' }
             else { Set-Message 'Aucun fichier à la racine de ce dossier' }
@@ -894,6 +916,17 @@ function Build-Tiles {   # the shortcut column: only what exists; Entrée opens 
 $recentMax = 4
 function Get-RecentKey($f) { "$($f.FullName)|$($f.Name)" }   # protocols share their folder, so the name is part of the key
 
+function Find-Recent($r, $found) {   # which of the items found now is the recent item $r: same key; else same folder (and number);
+    $path = ($r.Key -split '\|')[0]  #   else same name. So a renamed Word file or a moved folder is still recognised
+    $hit = @($found | Where-Object { (Get-RecentKey $_) -eq $r.Key })
+    if (-not $hit.Count) {
+        $hit = @($found | Where-Object { $_.FullName -eq $path })
+        if ($hit.Count -gt 1) { $hit = @($hit | Where-Object { "$($_.Number)" -eq $r.Number }) }   # protocols of one subfolder
+    }
+    if (-not $hit.Count) { $hit = @($found | Where-Object { $_.Name -eq $r.Name }) }
+    if ($hit.Count -eq 1) { $hit[0] }
+}
+
 function Read-Recents {
     $json = $null
     try { $json = Get-Content -LiteralPath $recentFile -Raw -Encoding UTF8 -EA Stop | ConvertFrom-Json } catch { }
@@ -901,7 +934,7 @@ function Read-Recents {
         $t = [datetime]::MinValue
         try { $t = [datetime]::Parse("$($r.Time)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind') } catch { }
         if ("$($r.Query)".Trim() -and "$($r.Key)") {
-            [pscustomobject]@{ Query = "$($r.Query)"; Key = "$($r.Key)"; Name = "$($r.Name)"; Kind = "$($r.Kind)"; Where = "$($r.Where)"; Time = $t }
+            [pscustomobject]@{ Query = "$($r.Query)"; Key = "$($r.Key)"; Name = "$($r.Name)"; Kind = "$($r.Kind)"; Where = "$($r.Where)"; Number = "$($r.Number)"; Time = $t }
         }
     }
     @($list | Select-Object -First $recentMax)
@@ -912,8 +945,10 @@ function Add-Recent {   # called after something was opened from the item shown 
     $f = $S.Folder
     $item = [pscustomobject]@{ Query = $Box.Text.Trim(); Key = (Get-RecentKey $f); Name = $f.Name
                                Kind = $(if ($f.Docs) { 'protocol' } elseif ($f.Code) { 'client' } else { 'folder' })
-                               Where = "$($f.Enterprise)"; Time = (Get-Date).ToString('o') }
-    $list = @($item) + @(Read-Recents | Where-Object { $_.Key -ne $item.Key } | ForEach-Object { $_.Time = $_.Time.ToString('o'); $_ })
+                               Where = "$($f.Enterprise)"; Number = "$($f.Number)"; Time = (Get-Date).ToString('o') }
+    # the same item, even if its file was renamed since: same key, or same search leading to the same folder and number
+    $others = Read-Recents | Where-Object { -not ($_.Key -eq $item.Key -or ($_.Query -eq $item.Query -and ($_.Key -split '\|')[0] -eq $f.FullName -and $_.Number -eq $item.Number)) }
+    $list = @($item) + @($others | ForEach-Object { $_.Time = $_.Time.ToString('o'); $_ })
     try {
         $null = New-Item -ItemType Directory -Force $appDir
         ConvertTo-Json -InputObject @($list | Select-Object -First $recentMax) | Set-Content -LiteralPath $recentFile -Encoding UTF8 -EA Stop
@@ -964,7 +999,7 @@ function Find-ByWords($text) {   # ELISA finds "PR012 ELISA IL-6" ... in the loc
 }
 
 function Update-FromInput {   # searches what was typed, then sets the mode
-    $S.Pick = $null; $S.FolderPick = $null; $S.Folder = $null; $S.Files = @(); $S.Matches = @{}
+    $S.Pick = $null; $S.FolderPick = $null; $S.Folder = $null; $S.Files = @(); $S.Matches = @{}; $S.FilesLoading = $false; $S.PendingButton = $null; $S.Shown++
     $q = Get-Query $Box.Text
     $S.Kind = $q.Kind; $S.Rd = $q.Label; $S.Where = $root
     $found = @(); $loading = $false
@@ -1004,8 +1039,8 @@ function Update-FromInput {   # searches what was typed, then sets the mode
     if ($r -and $mode -ne 'loading') {
         $S.Restore = $null
         if ($mode -eq 'chooseFolder' -and $Box.Text.Trim() -eq $r.Query) {
-            $k = [array]::IndexOf(@($S.Pick | ForEach-Object { Get-RecentKey $_ }), $r.Key)
-            if ($k -ge 0) { $S.FolderPick = $S.Pick; $found = @($S.Pick[$k]); $mode = 'one' }
+            $hit = Find-Recent $r $found   # among all results, not only the first $projListMax shown
+            if ($hit) { $S.FolderPick = $S.Pick; $found = @($hit); $mode = 'one' }
         }
     }
     if ($mode -eq 'one') { return Select-Folder $found[0] }
@@ -1014,17 +1049,42 @@ function Update-FromInput {   # searches what was typed, then sets the mode
     Render
 }
 
-function Select-Folder($folder) {   # shows one folder or protocol: reads the folder's files, gives the shortcuts theirs, lists the others
-    $S.Folder = $folder; $S.Pick = $null; $S.Matches = @{}; $S.Files = @(); $S.Sel = -1
+function Select-Folder($folder) {   # shows one folder or protocol; a folder's files are read in the background
+    $S.Folder = $folder; $S.Pick = $null; $S.Matches = @{}; $S.Files = @(); $S.Sel = -1; $S.PendingButton = $null; $S.Shown++
     if ($folder.Docs) { $S.Mode = 'protocol'; return Render }   # a protocol: its PDF and Word, no folder view
     $S.Mode = 'folder'
-    $all = @(Get-FolderFiles $folder)
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript({ param($path) try { ([IO.DirectoryInfo]$path).GetFiles() } catch { } }).AddArgument([string]$folder.FullName)
+    $job = @{ PS = $ps; Handle = $ps.BeginInvoke(); Shown = $S.Shown }
+    if ($job.Handle.AsyncWaitHandle.WaitOne(250)) { return Complete-FolderFiles $job }   # the usual case: read at once, drawn in one go
+    $S.FilesLoading = $true   # a slow folder: draw the header and the Dossier card now, the files when they arrive
+    [void]$filesJobs.Add($job); $filesTimer.Start()
+    Render
+}
+
+function Complete-FolderFiles($job) {   # the files of a folder have been read: give the shortcuts theirs, list the others
+    $files = @()
+    try { $files = @($job.PS.EndInvoke($job.Handle)) } catch { }
+    $job.PS.Dispose()
+    if ($job.Shown -ne $S.Shown -or $S.Mode -ne 'folder') { return }   # another folder or search since: too late
+    $S.FilesLoading = $false
+    $all = @(Get-FolderFiles $files)
     for ($i = 0; $i -lt $buttons.Count; $i++) { if ($buttons[$i].Type -eq 'file') { $S.Matches[$i] = @(Find-Files $all $buttons[$i]) } }
     # files already reachable from a shortcut (Manip, Study Plan, Rapport final ...) are not listed again
     $onTiles = @($S.Matches.Values | ForEach-Object { $_ } | ForEach-Object { $_.FullName })
     $S.Files = @($all | Where-Object { $onTiles -notcontains $_.FullName })
     Render
+    $b = $S.PendingButton; $S.PendingButton = $null
+    if ($null -ne $b -and $S.Visible) { Invoke-Button $b }   # a shortcut key pressed while the files were being read
 }
+
+$filesJobs = New-Object Collections.ArrayList   # folders being read; results of an earlier search are dropped
+$filesTimer = New-Object Windows.Threading.DispatcherTimer
+$filesTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+$filesTimer.Add_Tick({
+    foreach ($job in @($filesJobs | Where-Object { $_.Handle.IsCompleted })) { $filesJobs.Remove($job); Complete-FolderFiles $job }
+    if (-not $filesJobs.Count) { $filesTimer.Stop() }
+})
 
 function Move-Sel($step) {
     $live = @(Get-Live)
@@ -1388,7 +1448,13 @@ function Invoke-Row($i) {   # Entrée or a click on a highlighted line, whatever
 function Open-Doc($which) {   # a protocol's PDF or Word; 'default' = the PDF, else the Word
     $d = $S.Folder.Docs
     $path = switch ($which) { 'pdf' { $d.Pdf } 'word' { $d.Word } default { if ($d.Pdf) { $d.Pdf } else { $d.Word } } }
-    if ($path) { Open-Target $path -Remember }
+    if ($path) { Open-Target $path -Remember } else { Show-Nothing }
+}
+
+function Show-Nothing {   # a key with nothing to open (no such file here): the search box blinks once; missing files are never named
+    $blink = [Windows.Media.Animation.DoubleAnimation]::new(1.0, 0.35, [Windows.Duration]::new([TimeSpan]::FromMilliseconds(110)))
+    $blink.AutoReverse = $true
+    $SearchArea.BeginAnimation([Windows.UIElement]::OpacityProperty, $blink)
 }
 
 function Invoke-Button($i) {   # a shortcut card: open the folder, the one matching file, or the list of matching files
@@ -1396,8 +1462,10 @@ function Invoke-Button($i) {   # a shortcut card: open the folder, the one match
     if ($S.Mode -notin 'folder', 'chooseFile') { return }
     $m = @($S.Matches[$i])
     if ($buttons[$i].Type -eq 'folder') { Open-Target $S.Folder.FullName -Remember }
+    elseif ($S.FilesLoading) { $S.PendingButton = $i }   # done as soon as the files have been read
     elseif ($m.Count -eq 1) { Open-Target $m[0].FullName -Remember }
     elseif ($m.Count -gt 1) { $S.Pick = $m; $S.PickLabel = $buttons[$i].Label; $S.Mode = 'chooseFile'; $S.Sel = 0; Render }
+    else { Show-Nothing }
 }
 
 # ---------------------------------------------------------------- changing the shortcut (keyboard button)
