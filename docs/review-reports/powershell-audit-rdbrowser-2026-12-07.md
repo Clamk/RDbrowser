@@ -3,6 +3,12 @@
 
 > **How this audit was done, and its limits.** Every line of the script, the settings file, `Setup.cmd`, `Uninstall.cmd` and both earlier reviews were read, and the main paths were traced by hand (start-up, self-update, typing a search, opening a file, quitting). **Nothing was run.** The review ran on a Linux machine with no Windows PowerShell, and installing PowerShell there was refused. So no finding below has been confirmed by running it. Each one says whether it is **confirmed by reading the code**, **likely**, or **to measure**. Timing claims are estimates until they are measured on a Windows PC (section 11 gives the commands).
 
+> **Status at the end of 2026-12-07:** the quick wins (section 10) and the code shortening that was agreed are done on branch `claude/amazing-keller-rwkibo`. The script went from 1,680 to 1,624 lines, and nothing people see should change, apart from three things: the new messages, the Alt numbers, and the icon if WPF draws it slightly differently. **Not yet tested on Windows:** test it on one PC before it goes on the NAS (README, "Releasing a new version").
+> - **Done:** K1 (BOM check, fingerprint of the copy, marker cleared, errors shown and the previous copy put back), K2, K4, K6, K9 (except the protocol refresh point, left as is), and the ✏️ items in section 9 (`$S.Kind`, the `On` style, `Get-Live`, all `$S` fields declared together).
+> - **Shortened:** the French usage notes at the top (now in the README only); the app icon is now drawn from the same kidney shape as the window (WPF) instead of a second, step-by-step copy; the spare "RD" tray icon is replaced by the standard Windows icon; the old setting names (`RDPath`, `RootPath`, `ClientPath`, `ProjectsPath`) and the old `Nouveautes.txt` location are removed. Without any settings file, the built-in defaults now include an RD location at `..`.
+> - **Kept on purpose:** the icon refresh at every start, because PCs whose `.ico` file still holds the old "RD" picture need it. The shared layout for the file list and the cards was also kept apart: on closer reading the two differ in almost every detail (size, fonts, colours when selected), so sharing would save under 10 lines and risk visible changes.
+> - **Not started:** K3, K5, K7, K8, safe writing of personal files (Phase 2).
+
 ---
 
 ## 1. Executive summary

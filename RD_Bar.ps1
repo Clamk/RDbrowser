@@ -1,19 +1,6 @@
-﻿# RD Bar - lanceur RD au clavier, près de l'horloge.
-#   Setup\Setup.cmd / Setup\Uninstall.cmd : installe (copie locale + démarrage à la connexion) / désinstalle.
-#   Raccourci global (Hotkey du fichier de réglages, ou celui choisi sur ce PC) : ouvre la barre.
-#   Entrée = action surlignée, Haut/Bas = déplacer, Ctrl+lettre/chiffre = actions, Alt+1..6 = liens, Alt+7..0 = mes liens, Échap = masquer.
-#   Recherche (SearchPaths) : un numéro (7, RD7, PR12) = dossier numéroté ; des lettres + un numéro (ALP2) = projet client ;
-#   des lettres seules (AL) = projets dont le code commence ainsi ; un mot (ELISA, 3 lettres ou plus) = dossiers dont le nom le contient.
-#   Dossier trouvé : à gauche une colonne de raccourcis (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), seulement ceux
-#   qui existent ; à droite les autres fichiers de sa racine, rangés par type. Entrée sans fichier surligné = ouvrir le dossier.
-#   Une touche sans fichier à ouvrir fait clignoter la case (les fichiers absents ne sont jamais nommés).
-#   Mode d'emploi, réglages, mises à jour et dépannage : README.md (dans le dépôt GitHub).
-#   Récemment ouverts : case vide = les 4 derniers éléments ouverts sur ce PC (recents.json) ; Entrée le réaffiche dans la barre.
-#   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
-#   Nouveautés : Setup\Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
-#   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
-#   Réglages : RD_Browser.config.json (relu à chaque ouverture). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
-#   si elle ne démarre pas, l'ancienne est remise aussitôt (RD_Bar.previous.ps1, version_ok.txt, version_annulee.txt).
+﻿# RD Bar - lanceur RD au clavier, près de l'horloge (RD Browser).
+#   Mode d'emploi, réglages (RD_Browser.config.json), mises à jour et dépannage : README.md (dans le dépôt GitHub).
+#   Installation : Setup\Setup.cmd ; désinstallation : Setup\Uninstall.cmd. Enregistrer ce fichier en UTF-8 avec BOM.
 #
 # Contents (each section starts with a line "# ------ name"):
 #   application icon .......... the kidney icon, drawn at each size for the shortcuts
@@ -55,54 +42,25 @@ $kidneyPath = 'M13,3 C17.5,3 20,7 20,12 C20,17 17.5,21 13,21 C9,21 6,19 6,16 C6,
 $icoFile    = Join-Path $appDir 'RD_Browser.ico'
 
 function New-AppIconPng([int]$size) {   # the icon drawn at one size, as PNG bytes
-    # Drawn with System.Drawing, like the former "RD" icon: the kidney outline ($kidneyPath) is only curves and lines,
-    # so it is rebuilt here segment by segment (same points), then scaled into the teal square.
-    Add-Type -AssemblyName System.Drawing
-    $bmp = New-Object Drawing.Bitmap($size, $size, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
-    $g = [Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $g.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-    $g.Clear([Drawing.Color]::Transparent)
-
-    $d = [float]($size * 0.44)                            # rounded square: corner diameter
-    $e = [float]($size - $d)
-    $z = [float]0
-    $square = New-Object Drawing.Drawing2D.GraphicsPath
-    $square.AddArc((New-Object Drawing.RectangleF($z, $z, $d, $d)), [float]180, [float]90)
-    $square.AddArc((New-Object Drawing.RectangleF($e, $z, $d, $d)), [float]270, [float]90)
-    $square.AddArc((New-Object Drawing.RectangleF($e, $e, $d, $d)), [float]0, [float]90)
-    $square.AddArc((New-Object Drawing.RectangleF($z, $e, $d, $d)), [float]90, [float]90)
-    $square.CloseFigure()
-    $teal = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 0x0E, 0x7C, 0x7B))
-    $g.FillPath($teal, $square)
-
-    function IconPt($x, $y) { New-Object Drawing.PointF([float]$x, [float]$y) }   # one point of the 24 x 24 drawing
-    $kidney = New-Object Drawing.Drawing2D.GraphicsPath
-    $kidney.StartFigure()                                 # outline: six curves, the same points as $kidneyPath
-    $kidney.AddBezier((IconPt 13 3),  (IconPt 17.5 3), (IconPt 20 7),    (IconPt 20 12))
-    $kidney.AddBezier((IconPt 20 12), (IconPt 20 17),  (IconPt 17.5 21), (IconPt 13 21))
-    $kidney.AddBezier((IconPt 13 21), (IconPt 9 21),   (IconPt 6 19),    (IconPt 6 16))
-    $kidney.AddBezier((IconPt 6 16),  (IconPt 6 14),   (IconPt 8 13.5),  (IconPt 8 12))
-    $kidney.AddBezier((IconPt 8 12),  (IconPt 8 10.5), (IconPt 6 10),    (IconPt 6 8))
-    $kidney.AddBezier((IconPt 6 8),   (IconPt 6 5),    (IconPt 9 3),     (IconPt 13 3))
-    $kidney.CloseFigure()
-    $kidney.StartFigure(); $kidney.AddLine((IconPt 8 12), (IconPt 11.5 12)); $kidney.AddLine((IconPt 11.5 12), (IconPt 15 8.5))   # calyces
-    $kidney.StartFigure(); $kidney.AddLine((IconPt 11.5 12), (IconPt 16 12))
-    $kidney.StartFigure(); $kidney.AddLine((IconPt 11.5 12), (IconPt 15 15.5))
-    $k = [float]($size * 0.72 / 18)                       # the kidney (18 units tall) fills about 72 % of the square
-    $m = New-Object Drawing.Drawing2D.Matrix
-    $m.Translate([float]($size / 2 - 13 * $k), [float]($size / 2 - 12 * $k))
-    $m.Scale($k, $k)
-    $kidney.Transform($m)
-    $pen = New-Object Drawing.Pen([Drawing.Color]::White, [float][Math]::Max(1.4, $size * 0.072))
-    $pen.StartCap = [Drawing.Drawing2D.LineCap]::Round; $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round
-    $pen.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
-    $g.DrawPath($pen, $kidney)
-    $g.Dispose(); $pen.Dispose(); $teal.Dispose(); $kidney.Dispose(); $square.Dispose()
-
+    # The same kidney outline as in the window ($kidneyPath, a 24 x 24 drawing), drawn by WPF onto the teal rounded square.
+    Add-Type -AssemblyName PresentationCore, WindowsBase
+    $visual = New-Object Windows.Media.DrawingVisual
+    $dc = $visual.RenderOpen()
+    $teal = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromRgb(0x0E, 0x7C, 0x7B))
+    $dc.DrawRoundedRectangle($teal, $null, (New-Object Windows.Rect(0, 0, $size, $size)), $size * 0.22, $size * 0.22)
+    $k = $size * 0.72 / 18                                # the kidney (18 units tall) fills about 72 % of the square
+    $dc.PushTransform((New-Object Windows.Media.MatrixTransform($k, 0, 0, $k, ($size / 2 - 13 * $k), ($size / 2 - 12 * $k))))
+    $pen = New-Object Windows.Media.Pen([Windows.Media.Brushes]::White, ([Math]::Max(1.4, $size * 0.072) / $k))   # width in pixels
+    $pen.StartLineCap = [Windows.Media.PenLineCap]::Round; $pen.EndLineCap = [Windows.Media.PenLineCap]::Round
+    $pen.LineJoin = [Windows.Media.PenLineJoin]::Round
+    $dc.DrawGeometry($null, $pen, [Windows.Media.Geometry]::Parse($kidneyPath))
+    $dc.Pop(); $dc.Close()
+    $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap($size, $size, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+    $bmp.Render($visual)
+    $png = New-Object Windows.Media.Imaging.PngBitmapEncoder
+    $png.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
     $ms = New-Object IO.MemoryStream
-    $bmp.Save($ms, [Drawing.Imaging.ImageFormat]::Png)
-    $bmp.Dispose()
+    $png.Save($ms)
     , $ms.ToArray()
 }
 
@@ -141,7 +99,7 @@ function Update-ShortcutIcons {   # also brings PCs installed before the kidney 
 function Stop-Running {   # only this user's session, never other people's bars on a shared server
     $session = (Get-Process -Id $PID).SessionId
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe' AND SessionId=$session" -EA 0 |
-        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'RD_Bar\.ps1' -and $_.CommandLine -notmatch '-(un)?install' } |
+        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'RD_Bar\.ps1' -and $_.CommandLine -notmatch ' -(un)?install\b' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -EA 0 }
 }
 
@@ -156,7 +114,7 @@ function Read-Config {
         $text = Get-Content -LiteralPath $shared -Raw -Encoding UTF8 -EA Stop
         $script:config = $text | ConvertFrom-Json -EA Stop
         # keep this PC's copy identical to the shared one, so a later fallback is not out of date
-        if ($SourceDir -ne $appDir -and (Get-Content -LiteralPath $local -Raw -Encoding UTF8 -EA 0) -ne $text) {
+        if ($SourceDir -ne $appDir -and (Get-Content -LiteralPath $local -Raw -Encoding UTF8 -EA 0) -cne $text) {   # -cne: a change of capitals counts too
             try { $null = New-Item -ItemType Directory -Force $appDir; Set-Content -LiteralPath $local $text -Encoding UTF8 -NoNewline -EA Stop } catch { }
         }
     } catch {
@@ -164,8 +122,8 @@ function Read-Config {
         $script:configError = "Réglages partagés illisibles ($shared) : $why - copie de ce PC utilisée."
         try { $script:config = Get-Content -LiteralPath $local -Raw -Encoding UTF8 -EA Stop | ConvertFrom-Json -EA Stop } catch { }
     }
-    if (-not $config) {
-        $script:config = [pscustomobject]@{ Buttons = @(
+    if (-not $config) {   # no settings at all: RD folders in the folder above, and the Dossier and Manip shortcuts
+        $script:config = [pscustomobject]@{ SearchPaths = @([pscustomobject]@{ Name = 'RD'; Path = '..'; Prefix = 'RD' }); Buttons = @(
             [pscustomobject]@{ Label = 'Dossier'; Type = 'folder' },
             [pscustomobject]@{ Label = 'Manip'; Type = 'file'; Pattern = 'manip'; Shortcut = 'M' }) }
     }
@@ -175,14 +133,12 @@ function Read-Config {
     #   "Words": true : words typed (ELISA) are also looked for in this location's folder names (only where it is set).
     #   "Files": true : documents instead of folders (protocols): PDF and Word files in the location and in each of its
     #                   subfolders (A, B ...), grouped by number (PR012 .pdf + .docx = one protocol, offered as PDF / Word).
-    # No SearchPaths? The older single settings are read instead: RDPath (or RootPath) and ClientPath (or ProjectsPath).
-    $list = if ($config.SearchPaths) { @($config.SearchPaths) } else {
-        @([pscustomobject]@{ Name = 'RD'; Prefix = 'RD'; Path = $(if ($null -ne $config.RDPath) { "$($config.RDPath)" } else { "$($config.RootPath)" }) }
-          [pscustomobject]@{ Name = 'Clients'; Path = $(if ($null -ne $config.ClientPath) { "$($config.ClientPath)" } else { "$($config.ProjectsPath)" }) })
-    }
-    $script:locations = @(foreach ($l in $list) {
+    $script:locations = @(foreach ($l in @($config.SearchPaths)) {
         $path = "$($l.Path)".Trim()
-        if (-not $path -and "$($l.Prefix)".Trim() -ne 'RD') { continue }   # a location without a path is not used yet (RD keeps ".." as its default)
+        if (-not $path) {   # a location without a path is not used yet; RD keeps ".." (the folder above RD Browser) as its default
+            if ("$($l.Prefix)".Trim() -ne 'RD') { continue }
+            $path = '..'
+        }
         try { $full = [IO.Path]::GetFullPath([IO.Path]::Combine($SourceDir, $path)) } catch { continue }
         [pscustomobject]@{ Name = "$($l.Name)"; Prefix = "$($l.Prefix)".Trim().ToUpper(); Root = $full; Words = ($l.Words -eq $true); Files = ($l.Files -eq $true) }
     })
@@ -233,7 +189,7 @@ if ($Uninstall) {
 }
 
 # ---------------------------------------------------------------- self-update, with a way back
-# 1. A shared copy with typing mistakes is never adopted.
+# 1. A shared copy with typing mistakes, or not saved as UTF-8 with BOM (Windows PowerShell would garble every accent), is never adopted.
 # 2. When a new copy is adopted, the one it replaces is kept (RD_Bar.previous.ps1), and this version, which is known to work,
 #    waits until the new one says its window is up (version_ok.txt). If the new one stops before that, this one is put back
 #    at once and carries on, and that shared version is not tried again on this PC (version_annulee.txt) until the NAS file changes.
@@ -245,20 +201,27 @@ $shared = Join-Path $SourceDir 'RD_Bar.ps1'
 if ($SourceDir -ne $scriptDir -and (Test-Path -LiteralPath $shared)) {
     $candidate = Join-Path $appDir 'RD_Bar.new.ps1'
     $busy = $null   # another bar already running (e.g. started twice): it keeps going, so no update now (this one stops below)
+    $replaced = $false   # the new copy is in place: on any error, the previous one goes back
     try {
-        $newHash = (Get-FileHash -LiteralPath $shared).Hash
-        if ($newHash -eq "$(Get-Content -LiteralPath $undoneFile -EA 0 | Select-Object -First 1)".Trim()) {
+        $sharedHash = (Get-FileHash -LiteralPath $shared).Hash
+        if ($sharedHash -eq "$(Get-Content -LiteralPath $undoneFile -EA 0 | Select-Object -First 1)".Trim()) {
             $updateRefused = "La dernière version de RD Browser n'a pas pu démarrer sur ce PC : la version précédente est gardée en attendant une correction."
         }
-        elseif ($newHash -ne $selfHash -and -not [Threading.Mutex]::TryOpenExisting('Local\RD_Bar_Tray', [ref]$busy)) {
+        elseif ($sharedHash -ne $selfHash -and -not [Threading.Mutex]::TryOpenExisting('Local\RD_Bar_Tray', [ref]$busy)) {
             Copy-Item -LiteralPath $shared $candidate -Force
+            $newHash = (Get-FileHash -LiteralPath $candidate).Hash   # the fingerprint of the copy itself, in case the shared file changed meanwhile
             $errors = $null
             [void][Management.Automation.Language.Parser]::ParseFile($candidate, [ref]$null, [ref]$errors)
+            $head = [IO.File]::ReadAllBytes($candidate)
             if ($errors) {   # keep this one, and say why near the clock once the bar is up
                 $updateRefused = "La nouvelle version de RD Browser n'a pas été installée : erreur ligne $($errors[0].Extent.StartLineNumber) - $($errors[0].Message)"
+            } elseif (-not ($head.Length -ge 3 -and $head[0] -eq 0xEF -and $head[1] -eq 0xBB -and $head[2] -eq 0xBF)) {
+                $updateRefused = "La nouvelle version de RD Browser n'a pas été installée : le fichier n'est pas enregistré en UTF-8 avec BOM (les accents seraient illisibles)."
             } else {
                 Copy-Item -LiteralPath $PSCommandPath $previousCopy -Force
                 Move-Item -LiteralPath $candidate $PSCommandPath -Force
+                $replaced = $true
+                Remove-Item -LiteralPath $okFile -Force -EA 0   # so that only the new version's own start can say "OK"
                 $newBar = Start-Process $psExe (Get-RunArgs $PSCommandPath) -WindowStyle Hidden -PassThru
                 $deadline = (Get-Date).AddSeconds(60)
                 while ((Get-Date) -lt $deadline -and -not $newBar.HasExited) {
@@ -272,7 +235,10 @@ if ($SourceDir -ne $scriptDir -and (Test-Path -LiteralPath $shared)) {
                 $updateRefused = "La nouvelle version de RD Browser n'a pas démarré sur ce PC : la version précédente a été remise. Prévenez la personne qui gère RD Browser."
             }
         }
-    } catch { }
+    } catch {   # said near the clock; if the new copy was already in place, the previous one goes back
+        $updateRefused = "La mise à jour de RD Browser a échoué : $($_.Exception.Message -replace '\s+', ' ')"
+        if ($replaced) { Copy-Item -LiteralPath $previousCopy $PSCommandPath -Force -EA 0 }
+    }
     if ($busy) { $busy.Dispose() }
     Remove-Item -LiteralPath $candidate -Force -EA 0
 }
@@ -579,12 +545,6 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
                       <Setter TargetName="K" Property="BorderBrush" Value="{DynamicResource SelKbd}"/>
                       <Setter TargetName="KT" Property="Foreground" Value="{DynamicResource SelText}"/>
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding On}" Value="False">
-                      <Setter TargetName="R" Property="Cursor" Value="Arrow"/>
-                      <Setter TargetName="R" Property="Background" Value="Transparent"/>
-                      <Setter TargetName="P" Property="Stroke" Value="{DynamicResource Dim}"/>
-                      <Setter TargetName="T" Property="Foreground" Value="{DynamicResource Dim}"/>
-                    </DataTrigger>
                     <DataTrigger Binding="{Binding Hint}" Value=""><Setter TargetName="K" Property="Visibility" Value="Collapsed"/></DataTrigger>
                   </DataTemplate.Triggers>
                 </DataTemplate></ItemsControl.ItemTemplate>
@@ -775,10 +735,12 @@ function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -
 #   chooseFolder  several folders or protocols found ($S.Pick): choose one
 #   chooseFile    several files for one shortcut, e.g. two Manip ($S.Pick): choose one; Échap goes back to the folder
 # $S.FolderPick keeps the list a folder or protocol was chosen from, so that Échap can go back to it.
-$S = @{ Mode = 'empty'; Sel = -1; Rd = $null; Kind = $null; Where = $null; Folder = $null; Matches = @{}; Files = @(); Pick = $null; PickLabel = ''; PickTotal = 0; FolderPick = $null
+$S = @{ Mode = 'empty'; Sel = -1; Rd = $null; Where = $null; Folder = $null; Matches = @{}; Files = @(); Pick = $null; PickLabel = ''; PickTotal = 0; FolderPick = $null
         Recents = @(); Restore = $null; Visible = $false; Quitting = $false; Capture = $false; Dialog = $false
-        FilesLoading = $false; PendingButton = $null; Shown = 0 }   # Restore: a recent item being shown again; FilesLoading: a folder's files are
-                                                                     # still being read; Shown counts the folders shown, to drop late results
+        FilesLoading = $false; PendingButton = $null; Shown = 0; MsgText = ''; MsgErr = $false; HoverSaved = $null; EditIdx = -1; Notice = $null }
+# Restore: a recent item being shown again; FilesLoading: a folder's files are still being read; Shown counts the folders shown, to drop late
+# results; MsgText/MsgErr: the footer message (HoverSaved keeps it while a hover hint replaces it); EditIdx: the "Mes liens" line right-clicked;
+# Notice: a start-up message shown once in the footer (an update not applied, when the shortcut message already took the tray balloon)
 $fg = [Windows.Controls.TextBlock]::ForegroundProperty
 
 function Set-Message($text, [switch]$IsError) {
@@ -797,7 +759,6 @@ function Get-Count {   # how many lines can be highlighted with ↑ ↓ in the c
     }
     0
 }
-function Get-Live { $n = Get-Count; if ($n) { 0..($n - 1) } }   # indexes of those lines
 
 function Set-Panel($title, $count) {   # the white list panel: hidden when there is nothing to list
     $ListPanel.Visibility = if ($title) { 'Visible' } else { 'Collapsed' }
@@ -807,7 +768,7 @@ function Set-Panel($title, $count) {   # the white list panel: hidden when there
 
 function New-Row($i, $geo, $text, $sub) {   # one line of the white list
     $sel = $i -eq $S.Sel
-    [pscustomobject]@{ I = $i; Geo = $geo; Text = $text; Sub = $sub; On = $true; Sel = $sel; Hint = $(if ($sel) { 'Entrée' } else { '' }) }
+    [pscustomobject]@{ I = $i; Geo = $geo; Text = $text; Sub = $sub; Sel = $sel; Hint = $(if ($sel) { 'Entrée' } else { '' }) }
 }
 
 function Get-Window($n) {   # first and last line to show: $pickRows lines around the highlighted one, and where that is
@@ -836,6 +797,7 @@ function Render {
     switch ($m) {
         { $_ -in 'empty', 'recent' } {
             if ($configError) { Set-Message $configError -IsError }   # settings problem: say it where people look
+            elseif ($S.Notice) { Set-Message $S.Notice -IsError; $S.Notice = $null }
             else { Set-Message ('Tapez un numéro ou un code (' + (@($locations | ForEach-Object Name) -join ', ') + ')') }
         }
         'loading' { Set-Message 'Chargement de la liste…' }
@@ -881,7 +843,7 @@ $cardTints = @{ sheet = '#1E7A45'; doc = '#2B5CB8'; pdf = '#B42318'; slides = '#
                 protocol = '#9A5B00'; client = '#5B4BA8'; folder = '#00000000' }
 function New-Card($i, $icon, $tint, $text, $sub, $tip, $sel, $hint) {
     [pscustomobject]@{ I = $i; Geo = $icons[$icon]; Tint = $cardTints[$tint]; Folder = ($tint -eq 'folder'); Text = $text; Sub = $sub; Tip = $tip
-                       On = $true; Sel = [bool]$sel; Hint = $hint }
+                       Sel = [bool]$sel; Hint = $hint }
 }
 
 function Build-Tiles {   # the shortcut column: only what exists; Entrée opens the folder while no file is highlighted
@@ -985,8 +947,7 @@ function Open-Recent($i) {   # shows the item in the bar again, as if its code h
 }
 
 function Get-Plain($text) {   # lower case without accents, so "stabilite" finds "Stabilité"
-    $d = "$text".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD)
-    -join ($d.ToCharArray() | Where-Object { [Globalization.CharUnicodeInfo]::GetUnicodeCategory($_) -ne 'NonSpacingMark' })
+    [regex]::Replace("$text".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD), '\p{Mn}', '')   # \p{Mn}: the accents, once separated
 }
 
 function Test-Word($name, $word) {   # short words (IF, WB, IL: 3 letters or less) must stand alone; longer ones may be part of a word
@@ -1003,7 +964,7 @@ function Find-ByWords($text) {   # ELISA finds "PR012 ELISA IL-6" ... in the loc
 function Update-FromInput {   # searches what was typed, then sets the mode
     $S.Pick = $null; $S.FolderPick = $null; $S.Folder = $null; $S.Files = @(); $S.Matches = @{}; $S.FilesLoading = $false; $S.PendingButton = $null; $S.Shown++
     $q = Get-Query $Box.Text
-    $S.Kind = $q.Kind; $S.Rd = $q.Label; $S.Where = $root
+    $S.Rd = $q.Label; $S.Where = $root
     $found = @(); $loading = $false
     if ($q.Kind -eq 'rd') {
         $S.Where = $q.Loc.Root
@@ -1089,12 +1050,12 @@ $filesTimer.Add_Tick({
 })
 
 function Move-Sel($step) {
-    $live = @(Get-Live)
-    if (-not $live.Count) { return }
-    $idx = [array]::IndexOf($live, $S.Sel)
-    if ($idx -lt 0) { $S.Sel = $live[$(if ($step -gt 0) { 0 } else { $live.Count - 1 })] }
-    elseif ($S.Mode -eq 'folder' -and ($idx + $step -lt 0 -or $idx + $step -ge $live.Count)) { $S.Sel = -1 }   # past either end: back to the shortcuts (Entrée = folder)
-    else { $S.Sel = $live[($idx + $step + $live.Count) % $live.Count] }
+    $n = Get-Count
+    if (-not $n) { return }
+    $next = $S.Sel + $step
+    if ($S.Sel -lt 0 -or $S.Sel -ge $n) { $S.Sel = if ($step -gt 0) { 0 } else { $n - 1 } }   # nothing highlighted yet: first or last line
+    elseif ($S.Mode -eq 'folder' -and ($next -lt 0 -or $next -ge $n)) { $S.Sel = -1 }   # past either end: back to the shortcuts (Entrée = folder)
+    else { $S.Sel = ($next + $n) % $n }
     Render
 }
 
@@ -1105,7 +1066,8 @@ function Build-Links {
         if (-not "$($l.Path)".Trim()) { continue }   # no address yet: hidden
         $ico = $linkIcons["$($l.Icon)".ToLower()]
         if (-not $ico) { $ico = if ($l.Path -match '^[a-z]+://') { 'globe' } else { 'folder' } }
-        [pscustomobject]@{ N = $n; Name = $(if ($l.Name) { $l.Name } else { "Lien $n" }); Path = $l.Path; Tip = "$($l.Path)   (Alt+$n)"; Geo = $icons[$ico] }
+        $alt = if ($n -le 6) { $n } else { '' }   # Alt+7 and above belong to "Mes liens"
+        [pscustomobject]@{ N = $alt; Name = $(if ($l.Name) { $l.Name } else { "Lien $n" }); Path = $l.Path; Tip = "$($l.Path)$(if ($alt) { "   (Alt+$alt)" })"; Geo = $icons[$ico] }
     })
     $LinksTitle.Visibility = if ($Links.Items.Count) { 'Visible' } else { 'Collapsed' }
 }
@@ -1169,13 +1131,10 @@ function Add-MyLink([bool]$folder) {
 }
 
 # ---------------------------------------------------------------- "Nouveautés": what's new, shown once per new text
-# The text is Nouveautes.txt in the shared folder's Setup subfolder (or next to RD_Bar.ps1). When it changes, each person sees it once,
+# The text is Nouveautes.txt in the shared folder's Setup subfolder. When it changes, each person sees it once,
 # the first time their bar starts; the tray menu's "Nouveautés" shows it again at any time.
 function Get-NewsText {
-    foreach ($f in (Join-Path $SourceDir 'Setup\Nouveautes.txt'), (Join-Path $SourceDir 'Nouveautes.txt')) {
-        try { return "$(Get-Content -LiteralPath $f -Raw -Encoding UTF8 -EA Stop)".Trim() } catch { }
-    }
-    ''
+    try { "$(Get-Content -LiteralPath (Join-Path $SourceDir 'Setup\Nouveautes.txt') -Raw -Encoding UTF8 -EA Stop)".Trim() } catch { '' }
 }
 
 function Get-TextStamp($text) {   # a short fingerprint of the text, to tell whether it changed
@@ -1443,7 +1402,7 @@ function Invoke-Row($i) {   # Entrée or a click on a highlighted line, whatever
         'recent'       { Open-Recent $i }
         'chooseFolder' { $S.FolderPick = $S.Pick; Select-Folder $S.FolderPick[$i] }   # the list is kept for Échap
         'chooseFile'   { Open-Target $S.Pick[$i].FullName -Remember }
-        'folder'       { if (@(Get-Live) -contains $i) { Open-Target $S.Files[$i].FullName -Remember } }
+        'folder'       { if ($i -ge 0 -and $i -lt @($S.Files).Count) { Open-Target $S.Files[$i].FullName -Remember } }
     }
 }
 
@@ -1501,9 +1460,9 @@ function Complete-Capture($candidate, [switch]$Reset) {
 
 # ---------------------------------------------------------------- events
 $Box.Add_TextChanged({ Update-FromInput })
-$Rows.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.On) { Invoke-Row $d.I } })
+$Rows.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($null -ne $d.I) { Invoke-Row $d.I } })   # a line, not the title
 $RecentList.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($null -ne $d.I) { Open-Recent $d.I } })
-$Tiles.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.On) { Invoke-Button $d.I } })
+$Tiles.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($null -ne $d.I) { Invoke-Button $d.I } })
 $Rows.Add_PreviewMouseWheel({ param($src, $e) if ($S.Mode -in 'folder', 'chooseFolder', 'chooseFile') { $e.Handled = $true; Move-Sel $(if ($e.Delta -gt 0) { -1 } else { 1 }) } })   # scroll long lists
 $Links.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.Path) { Open-Target $d.Path } })
 $MyLinks.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.Path) { Open-Target $d.Path } })
@@ -1611,27 +1570,11 @@ Set-Look
 # ---------------------------------------------------------------- tray icon and menu
 [Windows.Forms.Application]::EnableVisualStyles()
 # icon: the kidney with calyces, white on the Sarcelle teal (same drawing as RD_Browser.ico).
-# If it cannot be drawn on this PC, the former "RD" letters are used, so the bar always has a visible icon.
+# If it cannot be drawn on this PC, the standard Windows program icon is used, so the bar always has a visible icon.
 try {
-    $iconStream = [IO.MemoryStream]::new((New-AppIconPng 32))
+    $iconStream = [IO.MemoryStream]::new((New-AppIconPng 32))   # stays open: the picture is read from it
     $bmp = New-Object Drawing.Bitmap $iconStream
-} catch {
-    $bmp = New-Object Drawing.Bitmap 32, 32
-    $g = [Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = 'AntiAlias'
-    $g.TextRenderingHint = 'AntiAliasGridFit'
-    $square = New-Object Drawing.Drawing2D.GraphicsPath
-    $square.AddArc(1, 1, 14, 14, 180, 90); $square.AddArc(17, 1, 14, 14, 270, 90)
-    $square.AddArc(17, 17, 14, 14, 0, 90); $square.AddArc(1, 17, 14, 14, 90, 90)
-    $square.CloseFigure()
-    $g.FillPath((New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml('#0E7C7B'))), $square)
-    $fmt = New-Object Drawing.StringFormat
-    $fmt.Alignment = $fmt.LineAlignment = 'Center'
-    $font = New-Object Drawing.Font('Segoe UI', 14, 'Bold', 'Pixel')
-    $g.DrawString('R', $font, [Drawing.Brushes]::White, (New-Object Drawing.RectangleF(1, 1.5, 20, 20)), $fmt)
-    $g.DrawString('D', $font, [Drawing.Brushes]::White, (New-Object Drawing.RectangleF(10.5, 11, 20, 20)), $fmt)
-    $g.Dispose()
-}
+} catch { $bmp = [Drawing.SystemIcons]::Application.ToBitmap() }
 
 $menu = New-Object Windows.Forms.ContextMenuStrip
 function Add-MenuItem($text, $action) { $item = $menu.Items.Add($text); $item.Add_Click($action); $item }
@@ -1668,6 +1611,7 @@ $hk = Register-Hotkey $hotkey
 Update-HotkeyLabels
 if (-not $hk) {
     $tray.ShowBalloonTip(6000, 'RD Browser', "Le raccourci $hotkey n'a pas pu être activé (un autre programme l'utilise peut-être). Cliquez plutôt sur l'icône RD près de l'horloge, ou changez-le avec le bouton clavier de la barre.", 'Warning')
+    $S.Notice = $updateRefused   # one balloon at a time: an update message is shown in the bar instead
 } elseif ($updateRefused) {
     $tray.ShowBalloonTip(10000, 'RD Browser : mise à jour non appliquée', $updateRefused, 'Warning')
 } elseif ($Welcome) {
