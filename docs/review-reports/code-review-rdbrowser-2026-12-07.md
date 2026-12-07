@@ -42,10 +42,12 @@ The bar can be in about six situations: empty box with recent items, a folder fo
 
 > **Done (same day):** the bar now has a single `$S.Mode` value (empty, recent, loading, none, folder, protocol, chooseFolder, chooseFile), described at the top of the state section. The search sets it in one place (`Update-FromInput` / `Select-Folder`), and the screen (`Render`, `Build-Tiles`) and the keys follow it. Six separate switches were removed.
 
-#### 🟡 3. One large script (carried over)
+#### 🟡 3. One large script (carried over): **addressed**
 **Location:** `RD_Bar.ps1` (~1,580 lines, up from ~1,450)
 As noted on 2026-12-01: well organised, but long. The update copies only this one file, so splitting it would also mean changing the update. Still not urgent.
 > **Recommendation:** no change now. If finding 1's fallback is built, it is a good moment to reconsider, since the update code is being touched anyway.
+
+> **Decision (2026-12-07):** kept as one file, so the update stays simple and safe. A table of contents at the top of the file now lists each section and what it does.
 
 ---
 
@@ -74,10 +76,12 @@ The comment says the NAS is read "only for a folder created since (under a minut
 
 ### Bugs & Logic Errors
 
-#### 🟡 7. A "recent" protocol or project can come back as a list instead of the item
+#### 🟡 7. A "recent" protocol or project can come back as a list instead of the item: **fixed**
 **Location:** `RD_Bar.ps1`, `Update-FromInput` restore step (lines 980–988), `Get-RecentKey` (line 873)
 A recent item is found again by retyping what was typed and then picking the same entry from the results. This works in normal use. It falls back to showing the full list (no harm, but one extra step) when: the protocol's Word file was renamed (its name is part of the key); a word search (ELISA…) now gives more than 30 results and the item is beyond the 30th; or the folder was moved.
 > **Recommendation:** acceptable as is. If it becomes annoying, identify protocols by their number and subfolder instead of the file name.
+
+> **Done (2026-12-07):** the item is looked for among all results, not only the first 30. It is recognised by its saved key, else by its folder (and number, for protocols), else by its name, so a renamed Word file or a moved folder still opens directly. Opening it again replaces the old entry instead of adding a second one.
 
 #### 🟡 8. Typing a number that does not exist reads the whole RD folder on the NAS: **fixed**
 **Location:** `RD_Bar.ps1`, `Find-NumberedFolder` (lines 265–273)
@@ -86,15 +90,19 @@ When a number is not in the background list (for example while typing `1` on the
 
 > **Done (same day):** while typing, only the background list is used. A number not in a list read under a minute ago does not exist yet; if the list is older, a new one is read in the background, the bar shows "Chargement de la liste…" and searches again when it arrives, so a folder created a moment ago is still found. If the locations cannot be read at all, the bar now says so for RD numbers too, instead of just "introuvable". The comment was rewritten.
 
-#### 🔵 9. A found folder's files are read on the window itself
+#### 🔵 9. A found folder's files are read on the window itself: **fixed**
 **Location:** `RD_Bar.ps1`, `Select-Folder` → `Get-FolderFiles` (lines 298–302, 991–1003)
 Each time a folder is found, its files are listed from the NAS before anything is drawn. It is one folder at a time, so it is usually quick, but a large folder on a slow network makes the bar pause.
 > **Recommendation:** fine for now. If people notice pauses, draw the header first and fill the files in when they arrive, like the background list.
 
-#### 🔵 10. A shortcut key for a missing file does nothing, silently
+> **Done (2026-12-07):** the files are read in the background. If they arrive within a quarter of a second (the usual case), the bar looks exactly as before. Otherwise it shows the folder and its Dossier card at once with "Lecture des fichiers…", then the rest. A shortcut key pressed meanwhile (Ctrl+M…) is carried out as soon as the files are there. Results from a folder no longer on screen are dropped.
+
+#### 🔵 10. A shortcut key for a missing file does nothing, silently: **fixed**
 **Location:** `RD_Bar.ps1`, `Invoke-Button` (lines 1370–1378)
 Since step 1, a missing file (say no Rapport final) has no card, as you asked. Pressing Ctrl+R in that folder then does nothing at all. This is consistent with "don't mention what is missing", but someone pressing the key out of habit may wonder whether the bar froze.
 > **Recommendation:** optional: show a short grey message ("Pas de Rapport final dans ce dossier") only when the key is pressed.
+
+> **Done (2026-12-07), as decided:** no words; the search box blinks once, so the key is clearly received while missing files are still never named. Same for Ctrl+P / Ctrl+W on a protocol without a PDF or Word.
 
 ---
 
@@ -113,14 +121,14 @@ Since step 1, a missing file (say no Rapport final) has no card, as you asked. P
 |---|----------|------|---------|
 | 1 | 🟠 High | Architecture | A new version that fails at start breaks every PC, no way back: **fixed** |
 | 2 | 🟡 Medium | Architecture | Bar "modes" spread over many separate switches: **fixed** |
-| 3 | 🟡 Medium | Architecture | One large script (carried over) |
+| 3 | 🟡 Medium | Architecture | One large script (carried over): **kept as one file, table of contents added** |
 | 4 | 🟡 Medium | Code quality | Shortcut card and recent card are near-identical copies: **fixed** |
 | 5 | 🔵 Low | Code quality | Card colours typed in two places: **fixed** |
 | 6 | 🔵 Low | Code quality | Comment in `Find-NumberedFolder` is inaccurate: **fixed** |
-| 7 | 🟡 Medium | Bugs | A recent protocol/project can come back as a list |
+| 7 | 🟡 Medium | Bugs | A recent protocol/project can come back as a list: **fixed** |
 | 8 | 🟡 Medium | Bugs / speed | A number that does not exist reads the whole RD folder on the NAS: **fixed** |
-| 9 | 🔵 Low | Bugs / speed | A found folder's files are read on the window itself |
-| 10 | 🔵 Low | Bugs / usability | Shortcut key for a missing file does nothing, silently |
+| 9 | 🔵 Low | Bugs / speed | A found folder's files are read on the window itself: **fixed** |
+| 10 | 🔵 Low | Bugs / usability | Shortcut key for a missing file does nothing, silently: **fixed** (blink) |
 | (2026-12-01 #2) | 🟠 High | Safety | Write access to the shared folder: still to confirm on the NAS |
 
 ## Recommended Actions
@@ -131,7 +139,7 @@ Since step 1, a missing file (say no Rapport final) has no card, as you asked. P
 4. **🟡 [Medium] Stop reading the NAS for numbers that do not exist (findings 8 and 6):** done.
 5. **🟡 [Medium] Share one card design (finding 4)** and **one list of colours (finding 5):** done.
 6. **🟡 [Medium] One "mode" value instead of many switches (finding 2):** done.
-7. **🔵 Optional:** short message for a missing file's key (finding 10); show a folder's files once read (finding 9).
+7. **🔵 Optional:** short message for a missing file's key (finding 10); show a folder's files once read (finding 9): done.
 
 ## What's Working Well
 - **New features follow the existing patterns:** personal data stays on each PC like "Mes liens"; nothing new is read on the NAS to draw the recent items; the same colours and highlight rules as the rest of the bar.
