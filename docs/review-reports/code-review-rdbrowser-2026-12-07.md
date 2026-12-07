@@ -35,10 +35,12 @@ The update checks the new file for typing mistakes (the "parser" check) before a
 
 > **Done (same day):** the copy being replaced is kept as `RD_Bar.previous.ps1`. The working version waits up to a minute for the new one to write `version_ok.txt` once its window and icon are up. If the new one stops before that, the previous copy is put back at once, the bar carries on with it and says so near the clock, and that shared version is recorded in `version_annulee.txt` so it is not tried again on this PC until the NAS file changes. No update is attempted while another bar is already running (it would otherwise look like a failed start). Limits: a new version that hangs for more than a minute and only then stops is not caught; and the very first adoption of this version is done by the previous code, which does not have the fallback yet.
 
-#### 🟡 2. The bar's "modes" are spread over many separate switches
+#### 🟡 2. The bar's "modes" are spread over many separate switches: **fixed**
 **Location:** `RD_Bar.ps1`, the `$S` state (lines 751–753), `Render` (lines 781–833), key handling (lines 1454–1530)
 The bar can be in about six situations: empty box with recent items, a folder found, a protocol found, a list of folders to choose from, a list of files to choose from, and waiting for the background list. Each is described by a combination of separate on/off values (`RecentMode`, `Pick`, `PickKind`, `FolderPick`, `Doc`, `Folder`, `Loading`, `Restore`). Every function has to check the right combination, in the right order. It works today, but each new feature (step 2 added two more switches) makes it easier to forget a case. Example: `Move-Sel` and `Get-Live` both had to be taught about the recent items separately.
 > **Recommendation:** next time this area changes, replace the switches with a single "mode" value (`recent`, `folder`, `protocol`, `chooseFolder`, `chooseFile`, `loading`), set in one place (`Update-FromInput` / `Select-Folder`). `Render` and the keyboard then pick their behaviour from that one value.
+
+> **Done (same day):** the bar now has a single `$S.Mode` value (empty, recent, loading, none, folder, protocol, chooseFolder, chooseFile), described at the top of the state section. The search sets it in one place (`Update-FromInput` / `Select-Folder`), and the screen (`Render`, `Build-Tiles`) and the keys follow it. Six separate switches were removed.
 
 #### 🟡 3. One large script (carried over)
 **Location:** `RD_Bar.ps1` (~1,580 lines, up from ~1,450)
@@ -49,15 +51,19 @@ As noted on 2026-12-01: well organised, but long. The update copies only this on
 
 ### Code Quality & Maintainability
 
-#### 🟡 4. The shortcut card and the recent-item card are two near-identical copies
+#### 🟡 4. The shortcut card and the recent-item card are two near-identical copies: **fixed**
 **Location:** `RD_Bar.ps1`, window layout: recent items (lines 456–494) and shortcut column (lines 497–530)
 Both cards (coloured square with a white icon, title, grey line, key badge, highlighted when selected) are described twice, about 30 lines each, with the same colours and the same highlight rules. A future change to the look (say, a rounder corner) has to be made twice, and the two will drift apart.
 > **Recommendation:** describe the card once as a shared style in the window's resources, and have both lists use it.
 
-#### 🔵 5. Card colours are typed directly in the code, in two places
+> **Done (same day):** both lists use one shared card template (`CardTpl`). The recent items now show the time under the name, like the shortcut cards, and the selected card shows ↵.
+
+#### 🔵 5. Card colours are typed directly in the code, in two places: **fixed**
 **Location:** `RD_Bar.ps1`, `$typeTints` (line 836) and `New-RecentCard` (lines 912–922, `#9A5B00`, `#5B4BA8`)
 The colours for file types are in one list, but the protocol and client colours of the recent items are typed separately in the function.
 > **Recommendation:** add `protocol` and `client` to the same `$typeTints` list.
+
+> **Done (same day):** one list of colours (`$cardTints`) for file types and for protocols and client projects.
 
 #### 🔵 6. A comment promises something the code does not do: **fixed**
 **Location:** `RD_Bar.ps1`, `Find-NumberedFolder` (line 267)
@@ -106,10 +112,10 @@ Since step 1, a missing file (say no Rapport final) has no card, as you asked. P
 | # | Severity | Area | Finding |
 |---|----------|------|---------|
 | 1 | 🟠 High | Architecture | A new version that fails at start breaks every PC, no way back: **fixed** |
-| 2 | 🟡 Medium | Architecture | Bar "modes" spread over many separate switches |
+| 2 | 🟡 Medium | Architecture | Bar "modes" spread over many separate switches: **fixed** |
 | 3 | 🟡 Medium | Architecture | One large script (carried over) |
-| 4 | 🟡 Medium | Code quality | Shortcut card and recent card are near-identical copies |
-| 5 | 🔵 Low | Code quality | Card colours typed in two places |
+| 4 | 🟡 Medium | Code quality | Shortcut card and recent card are near-identical copies: **fixed** |
+| 5 | 🔵 Low | Code quality | Card colours typed in two places: **fixed** |
 | 6 | 🔵 Low | Code quality | Comment in `Find-NumberedFolder` is inaccurate: **fixed** |
 | 7 | 🟡 Medium | Bugs | A recent protocol/project can come back as a list |
 | 8 | 🟡 Medium | Bugs / speed | A number that does not exist reads the whole RD folder on the NAS: **fixed** |
@@ -123,8 +129,8 @@ Since step 1, a missing file (say no Rapport final) has no card, as you asked. P
 2. **🟠 [High] Automatic fallback for updates (finding 1):** done; test it on one PC (see the pull request).
 3. **🟠 [High] NAS permissions (carried over):** only one or two maintainers should be able to change files in the RD Browser folder.
 4. **🟡 [Medium] Stop reading the NAS for numbers that do not exist (findings 8 and 6):** done.
-5. **🟡 [Medium] Share one card design (finding 4)** and **one list of colours (finding 5).**
-6. **🟡 [Medium] One "mode" value instead of many switches (finding 2):** next time this area changes.
+5. **🟡 [Medium] Share one card design (finding 4)** and **one list of colours (finding 5):** done.
+6. **🟡 [Medium] One "mode" value instead of many switches (finding 2):** done.
 7. **🔵 Optional:** short message for a missing file's key (finding 10); show a folder's files once read (finding 9).
 
 ## What's Working Well
