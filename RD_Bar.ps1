@@ -836,7 +836,8 @@ function Render {
     if (-not $S.Rd -and $configError) { Set-Message $configError -IsError }   # settings problem: say it where people look
     elseif (-not $S.Rd) { Set-Message $hint }
     elseif ($S.Loading) { Set-Message 'Chargement de la liste…' }
-    elseif ($projFail -and -not $S.Folder) {   # nothing found because the locations could not be read: say so, not just "introuvable" Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError }
+    # nothing found because the locations could not be read: say so, not just "introuvable"
+    elseif ($projFail -and -not $S.Folder) { Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError }
     else { Set-Message '' }
     $all = @(for ($j = 0; $j -lt $S.Files.Count; $j++) {   # the folder's own files, by type (icon only)
         $f = $S.Files[$j]
