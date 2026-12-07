@@ -4,6 +4,8 @@
 ## Executive Summary
 RD Browser is a search bar near the Windows clock that finds RD folders, protocols and client projects on the NAS and opens their files. The code remains in good shape: clear sections, plain names, comments that explain *why*, and the two new features follow the existing patterns closely. No bug was found that would give a wrong result. **The most important point is the update mechanism:** a new version that contains no typing mistakes but fails while starting (for example a window layout that Windows refuses) would replace the working copy on every PC, with no automatic way back. Since neither new feature has run on Windows yet, test on one PC before putting the file on the NAS, and consider adding an automatic fallback (finding 1).
 
+> **Status at the end of 2026-12-07:** every code finding below is fixed or settled (finding 3: kept as one file, by decision). The shortcut column, recent items, update safety net and single mode were tested on Windows and are live on the NAS. The last fixes (findings 7, 9, 10 and the table of contents) are on `main` but still to be tested on one PC before the NAS. Still open, outside the code: write access to the shared folder on the NAS (2026-12-01, finding 2). How to release and test: [docs/MAINTENANCE.md](../MAINTENANCE.md).
+
 ## Project Overview
 
 | | |
