@@ -22,7 +22,7 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 | `ALP2`, `AL` | Client project ALP002 / all codes starting with AL |
 | `ELISA` | Names containing the word |
 
-- **Folder found:** on the left, shortcut cards for the files that exist (Ctrl+D/M/S/R); on the right, its other files. Entrée opens the folder. A key with nothing to open makes the box blink.
+- **Folder found:** on the left, shortcut cards for the files that exist (Ctrl+D/M/S/R, or Ctrl+1–6 by position); on the right, its other files. Entrée opens the folder. A key with nothing to open makes the box blink.
 - **Protocol:** Ctrl+P = PDF, Ctrl+W = Word.
 - **Empty box:** your last 4 opened items (this PC only).
 - **Keys:** ↑ ↓ Entrée to choose, Échap to go back or hide, Alt+1–6 for shared links, Alt+7–0 for your own links.
@@ -30,7 +30,7 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 
 ## Settings (`RD_Browser.config.json`)
 
-Read each time the bar opens. Type every `\` twice (`"N:\\Protocoles"`). If the file has a typing mistake, the bar uses its last good copy and shows a red message.
+The live file is the one on the NAS; the copy in this repository is a test example, not to be copied over it. Read again in the background each time the bar opens (changes apply at once). Type every `\` twice (`"N:\\Protocoles"`). If the file has a typing mistake, the bar uses its last good copy and shows a red message.
 
 - **SearchPaths:** `Name`, `Path` (`".."` = the folder above RD Browser), `Prefix` (RD, PR: numbered folders; none = client folders), `"Words": true` (word search), `"Files": true` (PDF/Word protocols, subfolders included).
 - **QuickLinks:** `Name`, `Path` (file, folder or web address), `Icon`: dossier, document, tableau, calculatrice, web, carton, rein, cellule, horloge, calendrier, fiole, microscope, thermometre, congelateur, pipette, tube, seringue, planning, liste, equipe.
