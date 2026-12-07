@@ -10,7 +10,8 @@
 #   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
 #   Nouveautés : Setup\Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
-#   Réglages : RD_Browser.config.json (relu à chaque ouverture). Mise à jour : copie partagée adoptée au démarrage si elle est valide.
+#   Réglages : RD_Browser.config.json (relu à chaque ouverture). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
+#   si elle ne démarre pas, l'ancienne est remise aussitôt (RD_Bar.previous.ps1, version_ok.txt, version_annulee.txt).
 param([switch]$Install, [switch]$Uninstall, [string]$SourceDir, [switch]$Welcome)
 
 $scriptDir = $PSScriptRoot
@@ -209,24 +210,48 @@ if ($Uninstall) {
     return
 }
 
-# ---------------------------------------------------------------- self-update (only a copy that parses is adopted)
+# ---------------------------------------------------------------- self-update, with a way back
+# 1. A shared copy with typing mistakes is never adopted.
+# 2. When a new copy is adopted, the one it replaces is kept (RD_Bar.previous.ps1), and this version, which is known to work,
+#    waits until the new one says its window is up (version_ok.txt). If the new one stops before that, this one is put back
+#    at once and carries on, and that shared version is not tried again on this PC (version_annulee.txt) until the NAS file changes.
+$okFile     = Join-Path $appDir 'version_ok.txt'        # fingerprint of the last version that started fully on this PC
+$undoneFile = Join-Path $appDir 'version_annulee.txt'   # fingerprint of a shared version that did not start on this PC
+$previousCopy = Join-Path $appDir 'RD_Bar.previous.ps1'
+$selfHash = ''; try { $selfHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash } catch { }
 $shared = Join-Path $SourceDir 'RD_Bar.ps1'
 if ($SourceDir -ne $scriptDir -and (Test-Path -LiteralPath $shared)) {
     $candidate = Join-Path $appDir 'RD_Bar.new.ps1'
+    $busy = $null   # another bar already running (e.g. started twice): it keeps going, so no update now (this one stops below)
     try {
-        if ((Get-FileHash -LiteralPath $shared).Hash -ne (Get-FileHash -LiteralPath $PSCommandPath).Hash) {
+        $newHash = (Get-FileHash -LiteralPath $shared).Hash
+        if ($newHash -eq "$(Get-Content -LiteralPath $undoneFile -EA 0 | Select-Object -First 1)".Trim()) {
+            $updateRefused = "La dernière version de RD Browser n'a pas pu démarrer sur ce PC : la version précédente est gardée en attendant une correction."
+        }
+        elseif ($newHash -ne $selfHash -and -not [Threading.Mutex]::TryOpenExisting('Local\RD_Bar_Tray', [ref]$busy)) {
             Copy-Item -LiteralPath $shared $candidate -Force
             $errors = $null
             [void][Management.Automation.Language.Parser]::ParseFile($candidate, [ref]$null, [ref]$errors)
-            if (-not $errors) {
+            if ($errors) {   # keep this one, and say why near the clock once the bar is up
+                $updateRefused = "La nouvelle version de RD Browser n'a pas été installée : erreur ligne $($errors[0].Extent.StartLineNumber) - $($errors[0].Message)"
+            } else {
+                Copy-Item -LiteralPath $PSCommandPath $previousCopy -Force
                 Move-Item -LiteralPath $candidate $PSCommandPath -Force
-                Start-Process $psExe (Get-RunArgs $PSCommandPath) -WindowStyle Hidden
-                return
+                $newBar = Start-Process $psExe (Get-RunArgs $PSCommandPath) -WindowStyle Hidden -PassThru
+                $deadline = (Get-Date).AddSeconds(60)
+                while ((Get-Date) -lt $deadline -and -not $newBar.HasExited) {
+                    if ("$(Get-Content -LiteralPath $okFile -EA 0 | Select-Object -First 1)".Trim() -eq $newHash) { return }   # the new one is up
+                    Start-Sleep -Milliseconds 500
+                }
+                if ("$(Get-Content -LiteralPath $okFile -EA 0 | Select-Object -First 1)".Trim() -eq $newHash -or -not $newBar.HasExited) { return }   # up, or still starting on a slow network
+                # the new version stopped before its window was up: put this one back and carry on with it
+                Copy-Item -LiteralPath $previousCopy $PSCommandPath -Force
+                Set-Content -LiteralPath $undoneFile $newHash -Encoding ASCII
+                $updateRefused = "La nouvelle version de RD Browser n'a pas démarré sur ce PC : la version précédente a été remise. Prévenez la personne qui gère RD Browser."
             }
-            # the shared version has an error: keep this one, and say why near the clock once the bar is up
-            $updateRefused = "La nouvelle version de RD Browser n'a pas été installée : erreur ligne $($errors[0].Extent.StartLineNumber) - $($errors[0].Message)"
         }
     } catch { }
+    if ($busy) { $busy.Dispose() }
     Remove-Item -LiteralPath $candidate -Force -EA 0
 }
 
@@ -264,12 +289,12 @@ function Get-Query($text) {
 
 function Find-NumberedFolder($loc, $number) {   # PR12 finds PR012, PR12, PR-012, "PR012 Lyse cellulaire"; not PR0121
     $rx = '^' + [regex]::Escape($loc.Prefix) + '[\s_-]*0*' + $number + '(?!\d)'
-    # first the list read in the background (instant); the NAS itself only for a folder created since (under a minute ago)
+    # Only the list read in the background (instant). The NAS is never asked while typing: that listed the whole folder
+    # at each key, and froze the bar on a slow network. If the list is over a minute old, a new one is read; the caller
+    # shows "Chargement…" and searches again when it arrives (so a folder created a moment ago is still found).
     $known = $projIndex | Where-Object { $_.Loc -eq $loc.Name -and -not $_.Docs -and $_.Name -match $rx } | Select-Object -First 1
     if ($known) { return $known }
-    $exact = Join-Path $loc.Root ('{0}{1:D3}' -f $loc.Prefix, $number)
-    if (Test-Path -LiteralPath $exact -PathType Container) { return Get-Item -LiteralPath $exact }
-    Get-ChildItem -LiteralPath $loc.Root -Directory -EA 0 | Where-Object Name -match $rx | Select-Object -First 1
+    if ($null -eq $projIndex -or ((Get-Date) - $projStamp).TotalSeconds -ge 60) { Start-ProjectScan }
 }
 
 function Find-Files($files, $btn) {   # among the folder's files, those a button looks for (newest first)
@@ -811,7 +836,7 @@ function Render {
     if (-not $S.Rd -and $configError) { Set-Message $configError -IsError }   # settings problem: say it where people look
     elseif (-not $S.Rd) { Set-Message $hint }
     elseif ($S.Loading) { Set-Message 'Chargement de la liste…' }
-    elseif ($S.Kind -in 'project', 'word' -and $projFail) { Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError }
+    elseif ($projFail -and -not $S.Folder) {   # nothing found because the locations could not be read: say so, not just "introuvable" Set-Message "Emplacements inaccessibles : $(@($locations | ForEach-Object Root) -join ' ; ')" -IsError }
     else { Set-Message '' }
     $all = @(for ($j = 0; $j -lt $S.Files.Count; $j++) {   # the folder's own files, by type (icon only)
         $f = $S.Files[$j]
@@ -952,7 +977,10 @@ function Update-FromInput {
     $S.Kind = $q.Kind; $S.Rd = $q.Label; $S.Where = $root
     if ($q.Kind -eq 'rd') {
         $S.Where = $q.Loc.Root
-        if (-not $q.Loc.Files) { $S.Folder = Find-NumberedFolder $q.Loc $q.Number }
+        if (-not $q.Loc.Files) {
+            $S.Folder = Find-NumberedFolder $q.Loc $q.Number
+            if (-not $S.Folder -and $projJob) { $S.Loading = $true }   # not in the list, but a new one is being read: look again when it arrives
+        }
         elseif ($null -eq $projIndex) { $S.Loading = $true; Start-ProjectScan }
         else {   # PR12: the protocol(s) numbered 12, in any subfolder
             $found = @($projIndex | Where-Object { $_.Docs -and $_.Loc -eq $q.Loc.Name -and $_.Number -eq $q.Number } | Sort-Object Enterprise)
@@ -1579,6 +1607,7 @@ if (-not $hk) {
     $tray.ShowBalloonTip(5000, 'RD Browser est prêt', "Appuyez sur $hotkey n'importe où pour l'ouvrir. Il reste ici, près de l'horloge.", 'Info')
 }
 
+Save-Pref $okFile $selfHash   # this version started fully on this PC (an update waits for this before letting go; see self-update)
 Update-ProjectIndex   # start reading the project folders now, so the list is ready at first use
 [void]$window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{ try { Show-News -IfNew } catch { } })
 [System.Windows.Threading.Dispatcher]::Run()
