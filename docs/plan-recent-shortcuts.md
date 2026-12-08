@@ -1,6 +1,6 @@
 # Plan: shortcut squares on recent items
 
-Status: **draft, one question open** (end of the document).
+Status: **draft**: the exact green is still being chosen (canvas board "Nuances du vert").
 Mock-up: the "Bahnschrift, couleurs vives" artboard (variant 1) of the design canvas
 https://claude.ai/artifact/NPa4K4A4nPPuaNZxyMiE6S
 
@@ -55,6 +55,6 @@ About 80 to 120 lines. No new settings file, and nothing to change in `RD_Browse
 - **Here (Linux, no Windows):** the whole script passes the syntax check. The part that finds a folder's key files is tested on sample folders: one file, several files, none, a missing folder, and a protocol.
 - **On a Windows PC (you, using the usual release steps):** look and clicks, keyboard, a slow or unplugged NAS, light and dark mode.
 
-## Question
+## Decisions
 
-1. **The new brighter colours:** apply them everywhere in the bar (the shortcut column too, so the same file type always has the same colour)? Or only to the new squares? I'd apply them everywhere: two slightly different greens side by side would look like a mistake.
+- The new colours apply everywhere in the bar (shortcut column too), so one file type always has one colour.
