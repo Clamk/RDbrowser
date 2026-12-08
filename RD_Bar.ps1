@@ -12,7 +12,7 @@
 #   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
 #   Nouveautés : Setup\Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
-#   Réglages : RD_Browser.config.json (relu à chaque ouverture). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
+#   Réglages : RD_Browser.ini (relu à chaque ouverture). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
 #   si elle ne démarre pas, l'ancienne est remise aussitôt (RD_Bar.previous.ps1, version_ok.txt, version_annulee.txt).
 #
 # Contents (each section starts with a line "# ------ name"):
@@ -145,41 +145,113 @@ function Stop-Running {   # only this user's session, never other people's bars 
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -EA 0 }
 }
 
+$settingsName = 'RD_Browser.ini'   # the shared settings, next to RD_Bar.ps1 (format: README.md, "Settings")
+
+function Get-SettingsText([byte[]]$bytes) {
+    # Notepad saves UTF-8 by default; an older "ANSI" save is recognised (invalid as UTF-8) so accents still read right.
+    try { $text = (New-Object Text.UTF8Encoding($false, $true)).GetString($bytes) }
+    catch { $text = [Text.Encoding]::Default.GetString($bytes) }
+    $text.TrimStart([char]0xFEFF)
+}
+
+function ConvertFrom-Settings([string]$text) {
+    # RD_Browser.ini -> the settings: sections [Settings] [SearchPaths] [QuickLinks] [Buttons], then one line per item:
+    #   Name = value | Option=value | Flag        (# or ; at the start = a note; the first "=" ends the name)
+    # The order of the lines is kept. A line that cannot be understood is skipped and named in Warnings; the rest still loads.
+    $options = @{   # what each section accepts after "|"; $true = a flag (present = on)
+        SearchPaths = @{ Prefix = $false; Words = $true; Files = $true }
+        QuickLinks  = @{ Icon = $false }
+        Buttons     = @{ Pattern = $false; Extensions = $false; Shortcut = $false }
+        Settings    = @{ }
+    }
+    $lists = @{ SearchPaths = New-Object Collections.ArrayList; QuickLinks = New-Object Collections.ArrayList; Buttons = New-Object Collections.ArrayList }
+    $hotkey = $null
+    $warnings = New-Object Collections.ArrayList
+    $section = $null
+    $n = 0
+    foreach ($raw in $text -split '\r?\n') {
+        $n++
+        $line = $raw.Trim()
+        if (-not $line -or $line[0] -in '#', ';') { continue }
+        if ($line -match '^\[\s*(.+?)\s*\]$') {
+            $section = @($options.Keys) | Where-Object { $_ -eq $Matches[1] } | Select-Object -First 1   # same name, capitals ignored
+            if (-not $section) { [void]$warnings.Add("ligne $n : section [$($Matches[1])] inconnue"); $section = '?' }   # its lines are skipped
+            continue
+        }
+        if ($section -eq '?') { continue }
+        if (-not $section) { [void]$warnings.Add("ligne $n ignorée (hors section)"); continue }
+        $eq = $line.IndexOf('=')
+        $name = if ($eq -gt 0) { $line.Substring(0, $eq).Trim() }
+        if (-not $name) { [void]$warnings.Add("ligne $n ignorée (il manque « Nom = »)"); continue }
+        $parts = $line.Substring($eq + 1).Split('|')
+        $value = $parts[0].Trim()
+        if ($section -eq 'Settings') {
+            if ($name -eq 'Hotkey') { $hotkey = $value } else { [void]$warnings.Add("ligne $n : réglage « $name » inconnu") }
+            continue
+        }
+        $item = [ordered]@{}
+        switch ($section) {
+            'SearchPaths' { $item.Name = $name; $item.Path = $value }
+            'QuickLinks'  { $item.Name = $name; $item.Path = $value }
+            'Buttons'     {
+                $item.Label = $name; $item.Type = $value.ToLower()
+                if ($item.Type -notin 'folder', 'file', 'none') { [void]$warnings.Add("ligne $n : type « $value » inconnu (folder, file ou none)") }
+            }
+        }
+        foreach ($part in $parts[1..($parts.Count)] | Where-Object { $_ -and $_.Trim() }) {
+            $key, $val = $part.Split('=', 2) | ForEach-Object { $_.Trim() }
+            $known = @($options[$section].Keys) | Where-Object { $_ -eq $key } | Select-Object -First 1
+            if (-not $known) { [void]$warnings.Add("ligne $n : option « $key » inconnue"); continue }
+            if ($options[$section][$known]) { $item[$known] = $true; continue }
+            if ($known -eq 'Extensions') { $val = @("$val" -split '[\s,;]+' | Where-Object { $_ } | ForEach-Object { '.' + $_.TrimStart('.').ToLower() }) }
+            $item[$known] = $val
+        }
+        [void]$lists[$section].Add([pscustomobject]$item)
+    }
+    [pscustomobject]@{ Hotkey = $hotkey; SearchPaths = @($lists.SearchPaths); QuickLinks = @($lists.QuickLinks); Buttons = @($lists.Buttons); Warnings = @($warnings) }
+}
+
 function Read-Config {
-    # The shared settings first; if they cannot be read (NAS unreachable, typing mistake), the copy on this PC is used
-    # and $configError says why, so the bar can show it instead of failing silently.
+    # The shared settings first; if they cannot be read (NAS unreachable, file missing), the copy on this PC is used
+    # and $configError says why, so the bar can show it instead of failing silently. Lines that could not be understood
+    # are named the same way.
     $script:configError = $null
-    $shared = Join-Path $SourceDir 'RD_Browser.config.json'
-    $local  = Join-Path $appDir 'RD_Browser.config.json'
+    $shared = Join-Path $SourceDir $settingsName
+    $local  = Join-Path $appDir $settingsName
     $script:config = $null
     try {
-        $text = Get-Content -LiteralPath $shared -Raw -Encoding UTF8 -EA Stop
-        $script:config = $text | ConvertFrom-Json -EA Stop
+        $bytes = [IO.File]::ReadAllBytes($shared)
+        $script:config = ConvertFrom-Settings (Get-SettingsText $bytes)
         # keep this PC's copy identical to the shared one, so a later fallback is not out of date
-        if ($SourceDir -ne $appDir -and (Get-Content -LiteralPath $local -Raw -Encoding UTF8 -EA 0) -ne $text) {
-            try { $null = New-Item -ItemType Directory -Force $appDir; Set-Content -LiteralPath $local $text -Encoding UTF8 -NoNewline -EA Stop } catch { }
+        if ($SourceDir -ne $appDir) {
+            $copy = $null; try { $copy = [IO.File]::ReadAllBytes($local) } catch { }
+            if (-not $copy -or [Convert]::ToBase64String($copy) -ne [Convert]::ToBase64String($bytes)) {
+                try { $null = New-Item -ItemType Directory -Force $appDir; [IO.File]::WriteAllBytes($local, $bytes) } catch { }
+            }
         }
     } catch {
-        $why = $_.Exception.Message -replace '\s+', ' '
+        $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }   # the plain reason, not "Exception calling ..."
+        $why = $e.Message -replace '\s+', ' '
         $script:configError = "Réglages partagés illisibles ($shared) : $why - copie de ce PC utilisée."
-        try { $script:config = Get-Content -LiteralPath $local -Raw -Encoding UTF8 -EA Stop | ConvertFrom-Json -EA Stop } catch { }
+        try { $script:config = ConvertFrom-Settings (Get-SettingsText ([IO.File]::ReadAllBytes($local))) } catch { }
     }
     if (-not $config) {
-        $script:config = [pscustomobject]@{ Buttons = @(
-            [pscustomobject]@{ Label = 'Dossier'; Type = 'folder' },
-            [pscustomobject]@{ Label = 'Manip'; Type = 'file'; Pattern = 'manip'; Shortcut = 'M' }) }
+        $script:config = [pscustomobject]@{ Hotkey = $null; QuickLinks = @(); Warnings = @()
+            SearchPaths = @([pscustomobject]@{ Name = 'RD'; Prefix = 'RD'; Path = '' })
+            Buttons = @([pscustomobject]@{ Label = 'Dossier'; Type = 'folder' },
+                        [pscustomobject]@{ Label = 'Manip'; Type = 'file'; Pattern = 'manip'; Shortcut = 'M' }) }
+    }
+    if (-not $configError -and $config.Warnings.Count) {
+        $more = if ($config.Warnings.Count -gt 2) { " (et $($config.Warnings.Count - 2) autres)" }
+        $script:configError = "Réglages ($settingsName) : " + (@($config.Warnings)[0..1] -join ' ; ') + $more
     }
     # Search locations (SearchPaths): each has a Name, a Path and, for numbered folders, a Prefix (RD, PR ...).
     #   With a Prefix : folders directly inside, named prefix + number (RD007, PR012). Digits alone go to the FIRST of them.
     #   Without       : client folders, each holding project folders whose name has a code (ALP002), searched by code.
-    #   "Words": true : words typed (ELISA) are also looked for in this location's folder names (only where it is set).
-    #   "Files": true : documents instead of folders (protocols): PDF and Word files in the location and in each of its
+    #   Words         : words typed (ELISA) are also looked for in this location's folder names (only where it is set).
+    #   Files         : documents instead of folders (protocols): PDF and Word files in the location and in each of its
     #                   subfolders (A, B ...), grouped by number (PR012 .pdf + .docx = one protocol, offered as PDF / Word).
-    # No SearchPaths? The older single settings are read instead: RDPath (or RootPath) and ClientPath (or ProjectsPath).
-    $list = if ($config.SearchPaths) { @($config.SearchPaths) } else {
-        @([pscustomobject]@{ Name = 'RD'; Prefix = 'RD'; Path = $(if ($null -ne $config.RDPath) { "$($config.RDPath)" } else { "$($config.RootPath)" }) }
-          [pscustomobject]@{ Name = 'Clients'; Path = $(if ($null -ne $config.ClientPath) { "$($config.ClientPath)" } else { "$($config.ProjectsPath)" }) })
-    }
+    $list = @($config.SearchPaths)
     $script:locations = @(foreach ($l in $list) {
         $path = "$($l.Path)".Trim()
         if (-not $path -and "$($l.Prefix)".Trim() -ne 'RD') { continue }   # a location without a path is not used yet (RD keeps ".." as its default)
@@ -206,7 +278,7 @@ if ($Install) {
     $null = New-Item -ItemType Directory -Force $appDir
     $local = Join-Path $appDir 'RD_Bar.ps1'
     Copy-Item -LiteralPath $PSCommandPath $local -Force
-    Copy-Item -LiteralPath (Join-Path $SourceDir 'RD_Browser.config.json') $appDir -Force -EA 0
+    Copy-Item -LiteralPath (Join-Path $SourceDir $settingsName) $appDir -Force -EA 0
     try { Save-AppIco } catch { }
     $shell = New-Object -ComObject WScript.Shell
     foreach ($path in $shortcuts) {
@@ -221,7 +293,7 @@ if ($Install) {
     Write-Host "`nTerminé. RD Browser tourne maintenant près de l'horloge (en bas à droite)."
     Write-Host "  Appuyez sur $hotkey n'importe où pour l'ouvrir. Il démarre tout seul à chaque connexion."
     Write-Host "  Copie du programme : $appDir"
-    Write-Host "  Installé depuis    : $SourceDir (réglages : RD_Browser.config.json)"
+    Write-Host "  Installé depuis    : $SourceDir (réglages : $settingsName)"
     return
 }
 if ($Uninstall) {
@@ -1429,7 +1501,7 @@ function Open-Target($path, [switch]$Remember) {   # -Remember: also add the ite
 }
 
 function Open-AppFiles {   # cog button and tray menu: Explorer on the RD Browser folder, settings file selected
-    $cfg = Join-Path $SourceDir 'RD_Browser.config.json'
+    $cfg = Join-Path $SourceDir $settingsName
     $explorer = Join-Path $env:SystemRoot 'explorer.exe'
     try {
         if (Test-Path -LiteralPath $cfg) { Start-Process -FilePath $explorer -ArgumentList "/select,`"$cfg`"" -EA Stop }

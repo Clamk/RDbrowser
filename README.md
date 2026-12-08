@@ -7,7 +7,7 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 | File | Role |
 |---|---|
 | `RD_Bar.ps1` | The program |
-| `RD_Browser.config.json` | Shared settings |
+| `RD_Browser.ini` | Shared settings |
 | `Setup/Setup.cmd`, `Setup/Uninstall.cmd` | Install / remove on a PC |
 | `Setup/Nouveautes.txt` | "What's new" message, shown once to each person whenever its text changes |
 
@@ -28,14 +28,25 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 - **Keys:** ↑ ↓ Entrée to choose, Échap to go back or hide, Alt+1–6 for shared links, Alt+7–0 for your own links.
 - **Icon menu (right-click):** Nouveautés, Redémarrer (applies an update), Quitter.
 
-## Settings (`RD_Browser.config.json`)
+## Settings (`RD_Browser.ini`)
 
-Read each time the bar opens. Type every `\` twice (`"N:\\Protocoles"`). If the file has a typing mistake, the bar uses its last good copy and shows a red message.
+A text file, edited in Notepad and read each time the bar opens. Each line is `Name = value`, followed by optional `| Option=value` parts:
 
-- **SearchPaths:** `Name`, `Path` (`".."` = the folder above RD Browser), `Prefix` (RD, PR: numbered folders; none = client folders), `"Words": true` (word search), `"Files": true` (PDF/Word protocols, subfolders included).
-- **QuickLinks:** `Name`, `Path` (file, folder or web address), `Icon`: dossier, document, tableau, calculatrice, web, carton, rein, cellule, horloge, calendrier, fiole, microscope, thermometre, congelateur, pipette, tube, seringue, planning, liste, equipe.
-- **Buttons** (shortcut cards): `Label`, `Type` (folder / file / none), `Pattern` (text in the file name; capitals, spaces, `_` and `-` are ignored), `Extensions`, `Shortcut` (letter used with Ctrl).
-- **Hotkey:** the default shortcut. Each person can choose their own with the keyboard button.
+```ini
+[QuickLinks]
+Stocks = D:\A_DEFINIR\Stocks | Icon=carton
+```
+
+- Paths are typed normally, with one `\`. Spaces around `=` and `|` don't matter, so columns can be lined up.
+- Lines starting with `#` are notes. The order of the lines is the order in the bar.
+- A line the bar can't understand is skipped, and a red message names its line number. Everything else still works. If the file can't be read at all (NAS unreachable), the bar uses this PC's last copy and says so in red.
+
+Sections:
+
+- **[Settings]:** `Hotkey`, the default shortcut. Each person can choose their own with the keyboard button.
+- **[SearchPaths]:** `Name = folder` (`..` = the folder above RD Browser; empty = not used yet). Options: `Prefix=RD` (numbered folders: RD, PR; none = client folders), `Words` (word search), `Files` (PDF/Word protocols, subfolders included). The first location with a prefix receives numbers typed alone.
+- **[QuickLinks]:** `Name = file, folder or web address` (Alt+1–6, in order; empty = hidden). Option `Icon`: dossier, document, tableau, calculatrice, web, carton, rein, cellule, horloge, calendrier, fiole, microscope, thermometre, congelateur, pipette, tube, seringue, planning, liste, equipe.
+- **[Buttons]** (shortcut cards): `Name = folder`, `file` or `none`. Options: `Pattern` (text in the file name; capitals, spaces, `_` and `-` are ignored), `Extensions` (separated by spaces: `.docx .pdf`), `Shortcut` (letter used with Ctrl).
 
 Each PC also keeps its own links, colours, shortcut and recent items in `%LOCALAPPDATA%\RD_Browser`.
 
@@ -58,7 +69,8 @@ Each PC also keeps its own links, colours, shortcut and recent items in `%LOCALA
 |---|---|
 | Window closes, nothing happens | Another bar is running: quit it first |
 | Red error with a line number | Typing mistake or old download: check step 2 |
-| "Réglages partagés illisibles" | Typing mistake in the settings file |
+| "Réglages partagés illisibles" | `RD_Browser.ini` missing from the NAS folder, or the NAS is unreachable |
+| "Réglages (RD_Browser.ini) : ligne …" | That line of the settings file has a mistake; the rest works |
 | "Emplacements inaccessibles" | Wrong path in `SearchPaths`, or the NAS is unreachable |
 
 **Security:** every PC runs the NAS's `RD_Bar.ps1`, so only one or two people should be able to edit that folder.

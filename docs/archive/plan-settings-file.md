@@ -1,6 +1,6 @@
 # Plan: replace the JSON settings file with a plain text file
 
-Status: **draft, waiting for decisions** (see "Open questions" at the end).
+Status: **done.** Decisions: file `RD_Browser.ini`, English names, JSON support removed with no transition period (backups handled by the owner). Kept for the record.
 
 ## Why
 
