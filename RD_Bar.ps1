@@ -53,7 +53,7 @@ function Get-RunArgs($script) { "-NoProfile -ExecutionPolicy Bypass -WindowStyle
 
 # ---------------------------------------------------------------- application icon: the kidney with calyces, white on the Sarcelle teal
 $kidneyPath = 'M13,3 C17.5,3 20,7 20,12 C20,17 17.5,21 13,21 C9,21 6,19 6,16 C6,14 8,13.5 8,12 C8,10.5 6,10 6,8 C6,5 9,3 13,3 Z M8,12 L11.5,12 L15,8.5 M11.5,12 L16,12 M11.5,12 L15,15.5'
-$icoFile    = Join-Path $appDir 'RD_Browser.ico'
+$icoFile    = Join-Path $appDir 'RD_Browser_petrole.ico'   # a new name when the colour changes: Windows caches icons by file name
 
 function New-AppIconPng([int]$size) {   # the icon drawn at one size, as PNG bytes
     # Drawn with System.Drawing, like the former "RD" icon: the kidney outline ($kidneyPath) is only curves and lines,
@@ -107,7 +107,7 @@ function New-AppIconPng([int]$size) {   # the icon drawn at one size, as PNG byt
     , $ms.ToArray()
 }
 
-function Save-AppIco {   # RD_Browser.ico for the Start menu and start-up shortcuts (sizes 16 to 256)
+function Save-AppIco {   # the icon file for the Start menu and start-up shortcuts (sizes 16 to 256)
     $sizes = 16, 24, 32, 48, 256
     $pngs = @(foreach ($z in $sizes) { , (New-AppIconPng $z) })
     $ms = New-Object IO.MemoryStream
@@ -136,6 +136,7 @@ function Update-ShortcutIcons {   # also brings PCs installed before the kidney 
             $sc = $shell.CreateShortcut($path)
             if ($sc.IconLocation -ne "$icoFile,0") { $sc.IconLocation = "$icoFile,0"; $sc.Save() }
         }
+        Remove-Item -LiteralPath (Join-Path $appDir 'RD_Browser.ico') -Force -EA 0   # the former teal icon, no longer used
     } catch { }   # an icon is not worth failing over
 }
 
@@ -875,8 +876,9 @@ function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -
 # $S.FolderPick keeps the list a folder or protocol was chosen from, so that Échap can go back to it.
 $S = @{ Mode = 'empty'; Sel = -1; Rd = $null; Kind = $null; Where = $null; Folder = $null; Matches = @{}; Files = @(); Pick = $null; PickLabel = ''; PickTotal = 0; FolderPick = $null
         Recents = @(); Restore = $null; Visible = $false; Quitting = $false; Capture = $false; Dialog = $false
-        FilesLoading = $false; PendingButton = $null; RecentAct = $null; Shown = 0 }   # RecentAct: what a recent item's square asked for   # Restore: a recent item being shown again; FilesLoading: a folder's files are
+        FilesLoading = $false; PendingButton = $null; RecentAct = $null; Shown = 0 }   # Restore: a recent item being shown again; FilesLoading: a folder's files are
                                                                      # still being read; Shown counts the folders shown, to drop late results
+# RecentAct: a recent item's square was clicked: its action and that item's search, done once the item is shown again
 $fg = [Windows.Controls.TextBlock]::ForegroundProperty
 
 function Set-Message($text, [switch]$IsError) {
@@ -1084,10 +1086,13 @@ $recentJobs  = New-Object Collections.ArrayList  # folders being read
 $recentTimer = New-Object Windows.Threading.DispatcherTimer
 $recentTimer.Interval = [TimeSpan]::FromMilliseconds(100)
 $recentTimer.Add_Tick({
-    $done = @($recentJobs | Where-Object { $_.Handle.IsCompleted })
-    foreach ($job in $done) { $recentJobs.Remove($job); Complete-RecentScan $job }
+    $changed = $false
+    foreach ($job in @($recentJobs | Where-Object { $_.Handle.IsCompleted })) {
+        $recentJobs.Remove($job)
+        if (Complete-RecentScan $job) { $changed = $true }
+    }
     if (-not $recentJobs.Count) { $recentTimer.Stop() }
-    if ($done.Count -and $S.Visible -and $S.Mode -eq 'recent') { Render }
+    if ($changed -and $S.Visible -and $S.Mode -eq 'recent') { Render }   # redrawn only when a square appeared, went or changed
 })
 
 function New-Mini($act, $letter, $tint, $tip, $count) {   # one square; Act = button number, or 'pdf' / 'word' for a protocol
@@ -1106,22 +1111,31 @@ function Start-RecentScan {
     if ($recentJobs.Count) { $recentTimer.Start() }
 }
 
+function Get-MinisText($list) { (@($list) | ForEach-Object { "$($_.Letter)$($_.Count)$($_.Tint)|$($_.Tip)" }) -join ';' }
+
 function Complete-RecentScan($job) {   # a recent folder has been read: which of its key files exist (same rules as the shortcut column)
-    $out = @()
+    $out = @()                         # returns $true when its squares are not the same as before
     try { $out = @($job.PS.EndInvoke($job.Handle)) } catch { }
     $job.PS.Dispose()
-    if ($out.Count -eq 1 -and $out[0] -is [string]) { $recentMinis[$job.Key] = @(); return }   # folder gone or unreachable: no squares
-    $all = @(Get-FolderFiles $out)
-    $recentMinis[$job.Key] = @(for ($i = 0; $i -lt $buttons.Count; $i++) {
+    $before = if ($recentMinis.ContainsKey($job.Key)) { Get-MinisText $recentMinis[$job.Key] } else { $null }
+    if ($out.Count -eq 1 -and $out[0] -is [string]) { $recentMinis[$job.Key] = @() }   # folder gone or unreachable: no squares
+    else { $recentMinis[$job.Key] = @(Get-FolderMinis @(Get-FolderFiles $out)) }
+    $before -ne (Get-MinisText $recentMinis[$job.Key])
+}
+
+function Get-ButtonLetter($i) { $b = $buttons[$i]; if ($b.Shortcut) { "$($b.Shortcut)".ToUpper() } else { "$($i + 1)" } }   # its Ctrl key
+
+function Get-FolderMinis($all) {   # a folder's squares: the folder itself, then each file button that has a file
+    for ($i = 0; $i -lt $buttons.Count; $i++) {
         $b = $buttons[$i]
-        $letter = if ($b.Shortcut) { "$($b.Shortcut)".ToUpper() } else { "$($i + 1)" }
+        $letter = Get-ButtonLetter $i
         if ($b.Type -eq 'folder') { New-Mini $i $letter 'folder' "Ouvrir le dossier (Ctrl+$letter)" 1; continue }
         if ($b.Type -ne 'file') { continue }
         $found = @(Find-Files $all $b)
         if (-not $found.Count) { continue }   # missing files are never shown
         $what = if ($found.Count -gt 1) { "$($found.Count) fichiers" } else { $found[0].Name }
         New-Mini $i $letter (Get-FileIcon $found[0].Extension) "$($b.Label) · $what (Ctrl+$letter)" $found.Count
-    })
+    }
 }
 
 function Get-RecentMinis($i, $r, $sel) {   # the squares of recent item $i, ready to draw
@@ -1138,7 +1152,9 @@ function Get-RecentMinis($i, $r, $sel) {   # the squares of recent item $i, read
 }
 
 function Invoke-RecentMini($i, $act) {   # a square: show the item again, then do what its key does there (open, or the list of files)
-    $S.RecentAct = $act
+    $r = @($S.Recents)[$i]
+    if (-not $r) { return }
+    $S.RecentAct = @{ Act = $act; Query = $r.Query }
     Open-Recent $i
 }
 
@@ -1220,7 +1236,8 @@ function Update-FromInput {   # searches what was typed, then sets the mode
 
 function Select-Folder($folder) {   # shows one folder or protocol; a folder's files are read in the background
     $S.Folder = $folder; $S.Pick = $null; $S.Matches = @{}; $S.Files = @(); $S.Sel = -1; $S.PendingButton = $null; $S.Shown++
-    $act = $S.RecentAct; $S.RecentAct = $null   # set when a recent item's square was clicked
+    $ra = $S.RecentAct; $S.RecentAct = $null   # set when a recent item's square was clicked; only for that item's own search
+    $act = if ($ra -and $Box.Text.Trim() -eq $ra.Query) { $ra.Act }
     if ($folder.Docs) {   # a protocol: its PDF and Word, no folder view
         $S.Mode = 'protocol'; Render
         if ($act -in 'pdf', 'word') { Open-Doc $act }
@@ -1772,7 +1789,11 @@ $window.Add_PreviewKeyDown({
     if ($mods -eq 'Control' -and $S.Mode -eq 'recent' -and $S.Sel -ge 0) {   # highlighted recent item: Ctrl+letter = its square
         $letter = $key -replace '^(D|NumPad)(\d)$', '$2'
         $m = @(Get-RecentMinis $S.Sel @($S.Recents)[$S.Sel] $true) | Where-Object { $_.Letter -eq $letter } | Select-Object -First 1
-        if ($m) { return Invoke-RecentMini $S.Sel $m.Act }   # no such square: the key goes on as usual (Ctrl+V still pastes)
+        if ($m) { return Invoke-RecentMini $S.Sel $m.Act }
+        $known = if (@($S.Recents)[$S.Sel].Kind -eq 'protocol') { 'P', 'W' }
+                 else { for ($i = 0; $i -lt $buttons.Count; $i++) { if ($buttons[$i].Type -in 'folder', 'file') { Get-ButtonLetter $i } } }
+        if (@($known) -contains $letter) { return Show-Nothing }   # a shortcut with nothing to open here: blink, as elsewhere
+        # any other key goes on as usual (Ctrl+V still pastes)
     }
     if ($mods -eq 'Control' -and $S.Mode -eq 'folder') {
         for ($i = 0; $i -lt $buttons.Count; $i++) {
@@ -1793,7 +1814,7 @@ Set-Look
 
 # ---------------------------------------------------------------- tray icon and menu
 [Windows.Forms.Application]::EnableVisualStyles()
-# icon: the kidney with calyces, white on the Sarcelle teal (same drawing as RD_Browser.ico).
+# icon: the kidney with calyces, white on the Pétrole blue (same drawing as the shortcuts' icon file).
 # If it cannot be drawn on this PC, the former "RD" letters are used, so the bar always has a visible icon.
 try {
     $iconStream = [IO.MemoryStream]::new((New-AppIconPng 32))
