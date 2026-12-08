@@ -9,6 +9,7 @@
 #   Une touche sans fichier à ouvrir fait clignoter la case (les fichiers absents ne sont jamais nommés).
 #   Mode d'emploi, réglages, mises à jour et dépannage : README.md (dans le dépôt GitHub).
 #   Récemment ouverts : case vide = les 4 derniers éléments ouverts sur ce PC (recents.json) ; Entrée le réaffiche dans la barre.
+#   Chacun porte de petits carrés (D, M, S, R ; P, W pour un protocole) : un clic, ou Ctrl+lettre sur la ligne surlignée, ouvre ce fichier.
 #   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
 #   Nouveautés : Setup\Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
@@ -73,7 +74,7 @@ function New-AppIconPng([int]$size) {   # the icon drawn at one size, as PNG byt
     $square.AddArc((New-Object Drawing.RectangleF($e, $e, $d, $d)), [float]0, [float]90)
     $square.AddArc((New-Object Drawing.RectangleF($z, $e, $d, $d)), [float]90, [float]90)
     $square.CloseFigure()
-    $teal = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 0x0E, 0x7C, 0x7B))
+    $teal = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 0x08, 0x6F, 0x8E))
     $g.FillPath($teal, $square)
 
     function IconPt($x, $y) { New-Object Drawing.PointF([float]$x, [float]$y) }   # one point of the 24 x 24 drawing
@@ -550,6 +551,30 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
           <Border x:Name="K" DockPanel.Dock="Right" Margin="6,0,0,0" Style="{StaticResource Kbd}" CornerRadius="3" Padding="4,0">
             <TextBlock x:Name="KT" Text="{Binding Hint}" FontSize="10" Foreground="{DynamicResource KbdText}"/>
           </Border>
+          <!-- Recent items only: one small square per key file that exists (letter = its Ctrl key, colour = file type, number = several files) -->
+          <ItemsControl DockPanel.Dock="Right" VerticalAlignment="Center" Focusable="False" ItemsSource="{Binding Minis}">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Grid x:Name="G" Margin="6,0,0,0" Background="Transparent" ToolTip="{Binding Tip}">
+                  <Border x:Name="M" Width="24" Height="24" CornerRadius="5" BorderThickness="1.5" BorderBrush="Transparent" Background="{Binding Tint}">
+                    <TextBlock Text="{Binding Letter}" FontFamily="Bahnschrift SemiBold, Segoe UI Semibold" FontSize="13" Foreground="White"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                  <Border x:Name="N" MinWidth="14" Height="14" Margin="0,-6,-6,0" Padding="2,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                          CornerRadius="7" BorderThickness="1.5" BorderBrush="{DynamicResource Box}" Background="{DynamicResource Text}">
+                    <TextBlock Text="{Binding Count}" FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource Box}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                </Grid>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding Folder}" Value="True"><Setter TargetName="M" Property="Background" Value="{DynamicResource Accent}"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Sel}" Value="True"><Setter TargetName="M" Property="BorderBrush" Value="White"/></DataTrigger>
+                  <Trigger SourceName="G" Property="IsMouseOver" Value="True"><Setter TargetName="M" Property="BorderBrush" Value="{DynamicResource Text}"/></Trigger>
+                  <DataTrigger Binding="{Binding Count}" Value=""><Setter TargetName="N" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
           <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
             <TextBlock x:Name="T" Text="{Binding Text}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text}"/>
             <TextBlock x:Name="S" Text="{Binding Sub}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}"/>
@@ -607,7 +632,7 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
           <!-- Empty box: the last items opened on this PC (RD folders, protocols, client projects), the first one highlighted -->
           <StackPanel x:Name="RecentPanel" Grid.Row="2" Margin="0,12,0,0" Visibility="Collapsed">
             <DockPanel Margin="4,0,4,6">
-              <TextBlock DockPanel.Dock="Right" Text="↑ ↓ puis Entrée" FontSize="11" Foreground="{DynamicResource Muted}"/>
+              <TextBlock DockPanel.Dock="Right" Text="↑ ↓ puis Entrée · Ctrl+lettre ouvre le fichier" FontSize="11" Foreground="{DynamicResource Muted}"/>
               <TextBlock Text="RÉCEMMENT OUVERTS" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource Muted}"/>
             </DockPanel>
             <ItemsControl x:Name="RecentList" ItemTemplate="{StaticResource CardTpl}"/>
@@ -782,6 +807,7 @@ $Schemes = @(
     New-Scheme 'ardoise'   'Ardoise'          0.07 '#F8FAFC #EEF2F7 #1E293B #475F8A #FFFFFF #B3261E' '#1B2230 #151B26 #E2E8F0 #8AA4D0 #0E1420 #FF8A80'
     New-Scheme 'ocean'     'Océan'            0.07 '#F8FBFD #EBF3F8 #12263A #00639B #FFFFFF #B3261E' '#142230 #101B26 #E0ECF5 #4FB3E8 #002236 #FF8A80'
     New-Scheme 'glacier'   'Glacier'          0.06 '#FBFDFE #EEF6F9 #1B2B33 #13789A #FFFFFF #B3261E' '#172328 #121D21 #E2F1F6 #6FD0EA #032430 #FF8A80'
+    New-Scheme 'petrole'   'Pétrole'          0.07 '#F9FBFC #EBF2F5 #14262E #086F8E #FFFFFF #B3261E' '#16222A #111B21 #E1EEF3 #4BB0D3 #04202B #FF8A80'
     New-Scheme 'sarcelle'  'Sarcelle'         0.07 '#FAFCFC #ECF3F3 #15292A #0E7C7B #FFFFFF #B3261E' '#172324 #121C1D #E3F0EF #3DBAB3 #06201F #FF8A80'
     New-Scheme 'excel'     'Vert Excel'       0.07 '#FBFCFB #EEF3EF #1B2A20 #217346 #FFFFFF #B3261E' '#1C2420 #161D19 #E5EEE8 #4CAF7A #0A1F12 #FF8A80'
     New-Scheme 'foret'     'Forêt'            0.07 '#F9FBF7 #EDF2E8 #1F2A1B #3F6B2A #FFFFFF #B3261E' '#1D231A #171C14 #E6EDE1 #8BBE6A #121A0C #FF8A80'
@@ -849,7 +875,7 @@ function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -
 # $S.FolderPick keeps the list a folder or protocol was chosen from, so that Échap can go back to it.
 $S = @{ Mode = 'empty'; Sel = -1; Rd = $null; Kind = $null; Where = $null; Folder = $null; Matches = @{}; Files = @(); Pick = $null; PickLabel = ''; PickTotal = 0; FolderPick = $null
         Recents = @(); Restore = $null; Visible = $false; Quitting = $false; Capture = $false; Dialog = $false
-        FilesLoading = $false; PendingButton = $null; Shown = 0 }   # Restore: a recent item being shown again; FilesLoading: a folder's files are
+        FilesLoading = $false; PendingButton = $null; RecentAct = $null; Shown = 0 }   # RecentAct: what a recent item's square asked for   # Restore: a recent item being shown again; FilesLoading: a folder's files are
                                                                      # still being read; Shown counts the folders shown, to drop late results
 $fg = [Windows.Controls.TextBlock]::ForegroundProperty
 
@@ -949,11 +975,11 @@ function Render {
 
 # ---------------------------------------------------------------- cards (shortcut column and recent items share one design, CardTpl)
 # colour of a card's square: by file type, or by kind of recent item; 'folder' uses the accent colour of the chosen scheme
-$cardTints = @{ sheet = '#1E7A45'; doc = '#2B5CB8'; pdf = '#B42318'; slides = '#C2410C'; image = '#7A3E8C'; file = '#5B6A6A'
+$cardTints = @{ sheet = '#107C41'; doc = '#185ABD'; pdf = '#C42B1C'; slides = '#C2410C'; image = '#7A3E8C'; file = '#5B6A6A'
                 protocol = '#9A5B00'; client = '#5B4BA8'; folder = '#00000000' }
 function New-Card($i, $icon, $tint, $text, $sub, $tip, $sel, $hint) {
     [pscustomobject]@{ I = $i; Geo = $icons[$icon]; Tint = $cardTints[$tint]; Folder = ($tint -eq 'folder'); Text = $text; Sub = $sub; Tip = $tip
-                       On = $true; Sel = [bool]$sel; Hint = $hint }
+                       On = $true; Sel = [bool]$sel; Hint = $hint; Minis = $null }   # Minis: a recent item's small squares (none elsewhere)
 }
 
 function Build-Tiles {   # the shortcut column: only what exists; Entrée opens the folder while no file is highlighted
@@ -1045,7 +1071,75 @@ function New-RecentCard($i, $r) {   # one card of the list: icon and colour by k
     $ago = Get-Ago $r.Time
     $kind = if ($r.Kind -in 'protocol', 'client') { $r.Kind } else { 'folder' }
     $sub = switch ($kind) { 'protocol' { Join-Message 'protocole' $ago } 'client' { Join-Message $r.Where $ago } default { $ago } }
-    New-Card $i $(if ($kind -eq 'protocol') { 'doc' } else { 'folder' }) $kind $r.Name $sub "Tapé : $($r.Query)" $sel $(if ($sel) { '↵' } else { '' })
+    $card = New-Card $i $(if ($kind -eq 'protocol') { 'doc' } else { 'folder' }) $kind $r.Name $sub "Tapé : $($r.Query)" $sel $(if ($sel) { '↵' } else { '' })
+    $card.Minis = @(Get-RecentMinis $i $r $sel)
+    $card
+}
+
+# Small squares on each recent item: one per key file that exists, to open it in one click (or Ctrl+letter on the highlighted item).
+# Folders: read in the background each time the bar opens (Start-RecentScan); the last result is kept, so squares show at once
+# and are corrected when the reading ends. Protocols: their PDF and Word come from the background list, nothing more to read.
+$recentMinis = @{}                               # recent item's key -> its squares, as last found
+$recentJobs  = New-Object Collections.ArrayList  # folders being read
+$recentTimer = New-Object Windows.Threading.DispatcherTimer
+$recentTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+$recentTimer.Add_Tick({
+    $done = @($recentJobs | Where-Object { $_.Handle.IsCompleted })
+    foreach ($job in $done) { $recentJobs.Remove($job); Complete-RecentScan $job }
+    if (-not $recentJobs.Count) { $recentTimer.Stop() }
+    if ($done.Count -and $S.Visible -and $S.Mode -eq 'recent') { Render }
+})
+
+function New-Mini($act, $letter, $tint, $tip, $count) {   # one square; Act = button number, or 'pdf' / 'word' for a protocol
+    [pscustomobject]@{ Act = $act; Letter = $letter; Tint = $tint; Folder = ($tint -eq 'folder'); Tip = $tip; Count = $(if ($count -gt 1) { "$count" } else { '' }) }
+}
+
+function Start-RecentScan {
+    foreach ($r in @($S.Recents)) {
+        if ($r.Kind -eq 'protocol' -or @($recentJobs | Where-Object { $_.Key -eq $r.Key }).Count) { continue }
+        $ps = [powershell]::Create()
+        [void]$ps.AddScript({ param($path)
+            try { $d = [IO.DirectoryInfo]$path; if ($d.Exists) { $d.GetFiles() } else { 'missing' } } catch { 'missing' }
+        }).AddArgument([string](($r.Key -split '\|')[0]))
+        [void]$recentJobs.Add(@{ PS = $ps; Handle = $ps.BeginInvoke(); Key = $r.Key })
+    }
+    if ($recentJobs.Count) { $recentTimer.Start() }
+}
+
+function Complete-RecentScan($job) {   # a recent folder has been read: which of its key files exist (same rules as the shortcut column)
+    $out = @()
+    try { $out = @($job.PS.EndInvoke($job.Handle)) } catch { }
+    $job.PS.Dispose()
+    if ($out.Count -eq 1 -and $out[0] -is [string]) { $recentMinis[$job.Key] = @(); return }   # folder gone or unreachable: no squares
+    $all = @(Get-FolderFiles $out)
+    $recentMinis[$job.Key] = @(for ($i = 0; $i -lt $buttons.Count; $i++) {
+        $b = $buttons[$i]
+        $letter = if ($b.Shortcut) { "$($b.Shortcut)".ToUpper() } else { "$($i + 1)" }
+        if ($b.Type -eq 'folder') { New-Mini $i $letter 'folder' "Ouvrir le dossier (Ctrl+$letter)" 1; continue }
+        if ($b.Type -ne 'file') { continue }
+        $found = @(Find-Files $all $b)
+        if (-not $found.Count) { continue }   # missing files are never shown
+        $what = if ($found.Count -gt 1) { "$($found.Count) fichiers" } else { $found[0].Name }
+        New-Mini $i $letter (Get-FileIcon $found[0].Extension) "$($b.Label) · $what (Ctrl+$letter)" $found.Count
+    })
+}
+
+function Get-RecentMinis($i, $r, $sel) {   # the squares of recent item $i, ready to draw
+    $list = if ($r.Kind -eq 'protocol') {
+        $p = if ($projIndex) { Find-Recent $r @($projIndex | Where-Object Docs) }
+        if ($p.Docs.Pdf)  { New-Mini 'pdf' 'P' 'pdf' "PDF · $(Split-Path $p.Docs.Pdf -Leaf) (Ctrl+P)" 1 }
+        if ($p.Docs.Word) { New-Mini 'word' 'W' 'doc' "Word · $(Split-Path $p.Docs.Word -Leaf) (Ctrl+W)" 1 }
+    } else { $recentMinis[$r.Key] }
+    foreach ($m in @($list)) {
+        $t = if ($m.Folder) { $cardTints.folder } else { $cardTints[$m.Tint] }
+        [pscustomobject]@{ I = $i; Act = $m.Act; Letter = $m.Letter; Tint = $(if ($t) { $t } else { $cardTints.file }); Folder = $m.Folder
+                           Tip = $m.Tip; Count = $m.Count; Sel = [bool]$sel }
+    }
+}
+
+function Invoke-RecentMini($i, $act) {   # a square: show the item again, then do what its key does there (open, or the list of files)
+    $S.RecentAct = $act
+    Open-Recent $i
 }
 
 function Open-Recent($i) {   # shows the item in the bar again, as if its code had been typed
@@ -1118,6 +1212,7 @@ function Update-FromInput {   # searches what was typed, then sets the mode
         }
     }
     if ($mode -eq 'one') { return Select-Folder $found[0] }
+    if ($mode -ne 'loading') { $S.RecentAct = $null }   # a square was clicked but its item was not found again: do nothing
     $S.Mode = $mode
     $S.Sel = if ($mode -in 'recent', 'chooseFolder') { 0 } else { -1 }   # first recent item, or first line of a list, highlighted
     Render
@@ -1125,8 +1220,14 @@ function Update-FromInput {   # searches what was typed, then sets the mode
 
 function Select-Folder($folder) {   # shows one folder or protocol; a folder's files are read in the background
     $S.Folder = $folder; $S.Pick = $null; $S.Matches = @{}; $S.Files = @(); $S.Sel = -1; $S.PendingButton = $null; $S.Shown++
-    if ($folder.Docs) { $S.Mode = 'protocol'; return Render }   # a protocol: its PDF and Word, no folder view
+    $act = $S.RecentAct; $S.RecentAct = $null   # set when a recent item's square was clicked
+    if ($folder.Docs) {   # a protocol: its PDF and Word, no folder view
+        $S.Mode = 'protocol'; Render
+        if ($act -in 'pdf', 'word') { Open-Doc $act }
+        return
+    }
     $S.Mode = 'folder'
+    if ($act -is [int]) { $S.PendingButton = $act }   # done as soon as the folder's files are known (Complete-FolderFiles)
     $ps = [powershell]::Create()
     [void]$ps.AddScript({ param($path) try { ([IO.DirectoryInfo]$path).GetFiles() } catch { } }).AddArgument([string]$folder.FullName)
     $job = @{ PS = $ps; Handle = $ps.BeginInvoke(); Shown = $S.Shown }
@@ -1447,6 +1548,7 @@ $scanTimer.Add_Tick({   # checks whether the background reading has finished
     $script:projJob = $null
     $script:projStamp = Get-Date
     if ($S.Visible -and $S.Mode -eq 'loading') { Update-FromInput }   # someone was waiting for the list
+    elseif ($S.Visible -and $S.Mode -eq 'recent') { Render }            # protocols' squares (PDF, Word) can now be drawn
 })
 
 function Update-ProjectIndex {   # on opening the bar: forget the list if the location changed, refresh it if older than a minute
@@ -1469,7 +1571,7 @@ $pickRows = 8       # lines of a list shown at once (the bar would not fit on sc
 
 # ---------------------------------------------------------------- actions
 function Hide-Bar {
-    $S.HoverSaved = $null
+    $S.HoverSaved = $null; $S.RecentAct = $null
     if ($S.Capture) { Complete-Capture '' }
     Show-Picker $false
     if ($S.Visible) { $S.Visible = $false; $window.Hide() }
@@ -1483,6 +1585,7 @@ function Show-Bar {
         Read-MyLinks
         Build-MyLinks
         $S.Recents = @(Read-Recents)
+        Start-RecentScan
         if ($Box.Text) { $Box.Text = '' } else { Update-FromInput }
         $area = [Windows.SystemParameters]::WorkArea
         $window.Left = $area.Left + ($area.Width - $window.Width) / 2
@@ -1574,7 +1677,10 @@ function Complete-Capture($candidate, [switch]$Reset) {
 # ---------------------------------------------------------------- events
 $Box.Add_TextChanged({ Update-FromInput })
 $Rows.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.On) { Invoke-Row $d.I } })
-$RecentList.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($null -ne $d.I) { Open-Recent $d.I } })
+$RecentList.Add_MouseLeftButtonUp({ param($src, $e)   # a square opens its file; elsewhere on the card, the item comes back in the bar
+    $d = $e.OriginalSource.DataContext
+    if ($null -ne $d.Act) { Invoke-RecentMini $d.I $d.Act } elseif ($null -ne $d.I) { Open-Recent $d.I }
+})
 $Tiles.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.On) { Invoke-Button $d.I } })
 $Rows.Add_PreviewMouseWheel({ param($src, $e) if ($S.Mode -in 'folder', 'chooseFolder', 'chooseFile') { $e.Handled = $true; Move-Sel $(if ($e.Delta -gt 0) { -1 } else { 1 }) } })   # scroll long lists
 $Links.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.Path) { Open-Target $d.Path } })
@@ -1663,6 +1769,11 @@ $window.Add_PreviewKeyDown({
         if ($key -eq 'P') { return Open-Doc 'pdf' }
         if ($key -eq 'W') { return Open-Doc 'word' }
     }
+    if ($mods -eq 'Control' -and $S.Mode -eq 'recent' -and $S.Sel -ge 0) {   # highlighted recent item: Ctrl+letter = its square
+        $letter = $key -replace '^(D|NumPad)(\d)$', '$2'
+        $m = @(Get-RecentMinis $S.Sel @($S.Recents)[$S.Sel] $true) | Where-Object { $_.Letter -eq $letter } | Select-Object -First 1
+        if ($m) { return Invoke-RecentMini $S.Sel $m.Act }   # no such square: the key goes on as usual (Ctrl+V still pastes)
+    }
     if ($mods -eq 'Control' -and $S.Mode -eq 'folder') {
         for ($i = 0; $i -lt $buttons.Count; $i++) {
             if ($digit -eq $i + 1 -or ($buttons[$i].Shortcut -and $key -eq "$($buttons[$i].Shortcut)")) { return Invoke-Button $i }
@@ -1677,7 +1788,7 @@ $themeName = if ($saved -in 'dark', 'light') { $saved }
              else { 'light' }
 $savedScheme = "$(Get-Content -LiteralPath $schemeFile -EA 0 | Select-Object -First 1)".Trim()
 $schemeIdx = [array]::IndexOf(@($Schemes.Id), $savedScheme)
-if ($schemeIdx -lt 0) { $schemeIdx = [array]::IndexOf(@($Schemes.Id), 'sarcelle') }   # default scheme
+if ($schemeIdx -lt 0) { $schemeIdx = [array]::IndexOf(@($Schemes.Id), 'petrole') }   # default scheme
 Set-Look
 
 # ---------------------------------------------------------------- tray icon and menu
@@ -1696,7 +1807,7 @@ try {
     $square.AddArc(1, 1, 14, 14, 180, 90); $square.AddArc(17, 1, 14, 14, 270, 90)
     $square.AddArc(17, 17, 14, 14, 0, 90); $square.AddArc(1, 17, 14, 14, 90, 90)
     $square.CloseFigure()
-    $g.FillPath((New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml('#0E7C7B'))), $square)
+    $g.FillPath((New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml('#086F8E'))), $square)
     $fmt = New-Object Drawing.StringFormat
     $fmt.Alignment = $fmt.LineAlignment = 'Center'
     $font = New-Object Drawing.Font('Segoe UI', 14, 'Bold', 'Pixel')

@@ -1,6 +1,6 @@
 # Plan: shortcut squares on recent items
 
-Status: **draft**: the exact green is still being chosen (canvas board "Nuances du vert").
+Status: **done.** Kept for the record.
 Mock-up: the "Bahnschrift, couleurs vives" artboard (variant 1) of the design canvas
 https://claude.ai/artifact/NPa4K4A4nPPuaNZxyMiE6S
 
@@ -58,3 +58,5 @@ About 80 to 120 lines. No new settings file, and nothing to change in `RD_Browse
 ## Decisions
 
 - The new colours apply everywhere in the bar (shortcut column too), so one file type always has one colour.
+- Highlight and folder colour: "Pétrole bleu" `#086F8E` (canvas board "Autour du pétrole"), as a new default colour scheme "Pétrole"; the application icon uses it too. "Sarcelle" stays in the colour picker, and people who chose a scheme keep it.
+- Ctrl+letter with no matching square is passed on, so Ctrl+V still pastes in the search box.
