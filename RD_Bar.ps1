@@ -235,6 +235,7 @@ function Use-Config($read) {
     $script:configStamp = Get-Date
     $script:configRead = if ($read -is [byte[]]) { [Convert]::ToBase64String($read) } else { "$read" }   # to tell a change (Complete-Config)
     $script:configError = $null
+    $script:configFromNas = $read -is [byte[]]   # the shared file was read (the gear button then selects it, without asking the NAS again)
     $shared = Join-Path $SourceDir $settingsName
     $local  = Join-Path $appDir $settingsName
     $script:config = $null
@@ -1154,6 +1155,8 @@ function New-Mini($act, $letter, $tint, $tip, $count) {   # one square; Act = bu
 }
 
 function Start-RecentScan {   # each recent folder's files, read out of sight (not twice at once)
+    $keys = @($S.Recents | ForEach-Object Key)
+    foreach ($k in @($recentMinis.Keys)) { if ($keys -notcontains $k) { $recentMinis.Remove($k) } }   # items no longer in the list
     foreach ($r in @($S.Recents)) {
         if ($r.Kind -eq 'protocol' -or @($readings | Where-Object { $_.Done -eq 'Complete-RecentScan' -and $_.Tag -eq $r.Key }).Count) { continue }
         [void](Start-Reading $readFiles @{ path = [string](($r.Key -split '\|')[0]) } 'Complete-RecentScan' $r.Key)
@@ -1640,6 +1643,11 @@ function Complete-Config($job, $out) {   # the shared settings have been read in
     Sync-Config $(if ($out.Count -eq 1 -and $out[0] -is [byte[]]) { , [byte[]]$out[0] } elseif ($out.Count) { "$($out[0])" } else { 'lecture impossible' })
 }
 
+function Get-ButtonIndex($label) {   # a button found by its name, or -1
+    for ($k = 0; $k -lt $buttons.Count; $k++) { if ($label -and $buttons[$k].Label -eq $label) { return $k } }
+    -1
+}
+
 function Get-ButtonsText { (@($buttons) | ForEach-Object { "$($_.Label)|$($_.Type)|$($_.Pattern)|$(@($_.Extensions) -join ' ')|$($_.Shortcut)" }) -join ';' }
 
 function Sync-Config($read) {   # $read: as $readSettings gives it. Applied only if the file, or why it cannot be read, changed
@@ -1659,12 +1667,16 @@ function Sync-Config($read) {   # $read: as $readSettings gives it. Applied only
     if (-not $S.Visible) { return }
     if ($buttonsChanged) { Start-RecentScan }
     # what is on screen, with the new settings, without losing the person's place (highlighted line, open list, key pressed)
-    if ($scanKey -ne $oldScanKey -and $S.Mode -in 'none', 'chooseFolder') { Update-FromInput }   # found in the former locations: search again
+    if ($scanKey -ne $oldScanKey -and $S.Mode -in 'none', 'chooseFolder', 'loading') { Update-FromInput }   # former locations: search again
     elseif ($buttonsChanged -and $S.Mode -in 'folder', 'chooseFile' -and $S.Folder) {   # the shortcut column follows the new buttons
-        $label = if ($null -ne $S.PendingButton) { $oldButtons[$S.PendingButton].Label }   # a key pressed while the files are read
+        # carried over by the button's name (its number may have changed): a key pressed while the files are read, an open list of files
+        $pressed = if ($null -ne $S.PendingButton) { $oldButtons[$S.PendingButton].Label }
+        $listed  = if ($S.Mode -eq 'chooseFile') { $S.PickLabel }
         Select-Folder $S.Folder   # the same folder (Échap still goes back to its list)
-        $i = if ($label) { @(for ($k = 0; $k -lt $buttons.Count; $k++) { if ($buttons[$k].Label -eq $label) { $k } })[0] }
-        if ($null -ne $i) { if ($S.FilesLoading) { $S.PendingButton = $i } elseif ($S.Mode -eq 'folder') { Invoke-Button $i } }   # still done
+        $i = Get-ButtonIndex $pressed
+        if ($i -ge 0) { if ($S.FilesLoading) { $S.PendingButton = $i } elseif ($S.Mode -eq 'folder') { Invoke-Button $i } }   # still done
+        $i = Get-ButtonIndex $listed
+        if ($i -ge 0 -and -not $S.FilesLoading -and @($S.Matches[$i]).Count -gt 1) { Invoke-Button $i }   # the list again; never a file not chosen
     }
     else { Render }   # same view; messages, links and shortcut column follow the new settings
     if ($S.Capture) { Start-Capture }   # recording a new shortcut: its prompt stays
@@ -1706,9 +1718,9 @@ function Open-Target($path, [switch]$Remember) {   # -Remember: also add the ite
 function Open-AppFiles {   # cog button and tray menu: Explorer on the RD Browser folder, settings file selected
     $cfg = Join-Path $SourceDir $settingsName
     $explorer = Join-Path $env:SystemRoot 'explorer.exe'
-    try {
-        if (Test-Path -LiteralPath $cfg) { Start-Process -FilePath $explorer -ArgumentList "/select,`"$cfg`"" -EA Stop }
-        else { Start-Process -FilePath $explorer -ArgumentList "`"$SourceDir`"" -EA Stop }   # settings file not found: the folder itself
+    try {   # the last settings reading says whether the file is there: the NAS is not asked while the window waits
+        if ($configFromNas) { Start-Process -FilePath $explorer -ArgumentList "/select,`"$cfg`"" -EA Stop }
+        else { Start-Process -FilePath $explorer -ArgumentList "`"$SourceDir`"" -EA Stop }   # settings file not read: the folder itself
         Hide-Bar
     } catch { Set-Message "Impossible d'ouvrir $SourceDir - $($_.Exception.Message)" -IsError }
 }
@@ -1871,9 +1883,10 @@ $window.Add_PreviewKeyDown({
     }
     $letter = $key -replace '^(D|NumPad)(\d)$', '$2'   # the key as a button letter (Get-ButtonLetter): M, or 1 for Ctrl+1
     if ($mods -eq 'Control' -and $S.Mode -eq 'recent' -and $S.Sel -ge 0) {   # highlighted recent item: Ctrl+letter = its square
-        $m = @(Get-RecentMinis $S.Sel @($S.Recents)[$S.Sel] $true) | Where-Object { $_.Letter -eq $letter } | Select-Object -First 1
-        if ($m) { return Invoke-RecentMini $S.Sel $m.Act }
         $r = @($S.Recents)[$S.Sel]
+        if ($digit -ge 1 -and $digit -le $buttons.Count -and $r.Kind -ne 'protocol') { $letter = Get-ButtonLetter ($digit - 1) }   # its number works too, as in a folder
+        $m = @(Get-RecentMinis $S.Sel $r $true) | Where-Object { $_.Letter -eq $letter } | Select-Object -First 1
+        if ($m) { return Invoke-RecentMini $S.Sel $m.Act }
         # its files not known yet (being read, or the list not ready): show the item and let the key act once they are
         if ($r.Kind -eq 'protocol' -and -not $projIndex -and $letter -in 'P', 'W') { return Invoke-RecentMini $S.Sel $(if ($letter -eq 'P') { 'pdf' } else { 'word' }) }
         if ($r.Kind -ne 'protocol' -and -not $recentMinis.ContainsKey($r.Key)) {

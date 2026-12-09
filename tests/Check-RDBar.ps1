@@ -29,7 +29,8 @@ Add-Result 'Window layouts are well-formed' ($xamls.Count -ge 3 -and -not $bad.C
 $functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Config', 'Get-Query', 'Find-NumberedFolder', 'Find-Files',
              'Get-FileType', 'Get-FileIcon', 'Get-FolderFiles', 'Start-Reading', 'Complete-Reading', 'Receive-Readings', 'Start-ProjectScan',
              'Complete-ProjectScan', 'Find-Projects', 'Get-Plain', 'Find-ByWords', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
-             'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons', 'Get-ButtonsText'
+             'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons', 'Get-ButtonsText',
+             'Get-ButtonIndex', 'Open-AppFiles'
 $variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'cardTints', 'recentMinis'
 $missing = New-Object Collections.ArrayList; [void]$missing.AddRange($functions); [void]$missing.AddRange(@($variables | ForEach-Object { "`$$_" }))
 foreach ($st in $ast.EndBlock.Statements) {
@@ -43,14 +44,19 @@ if ($missing.Count) { Show-Results; exit 1 }
 # what the bar has around these parts, replaced by quiet stand-ins
 function Render { $script:rendered = $true }
 function Update-FromInput { $script:searchedAgain = $true }
-function Select-Folder($folder) { $script:shownAgain = $folder.Name; $S.PendingButton = $null; $S.FilesLoading = $true }   # as when its files take a while
+function Select-Folder($folder) {   # as when its files take a while; or, with $filesAtOnce, read at once
+    $script:shownAgain = $folder.Name; $S.PendingButton = $null; $S.Mode = 'folder'; $S.Pick = $null
+    $S.FilesLoading = -not $filesAtOnce; $S.Matches = $(if ($filesAtOnce) { $filesAtOnce } else { @{} })
+}
+function Invoke-Button($i) { $script:invoked = $i }
+function Hide-Bar { }
 function Start-Capture { $script:promptAgain = $true }
 function Save-AppIco { $script:iconDrawn = $true }
 function Build-Links { }
 function Start-RecentScan { }
 function Update-HotkeyLabels { }
 function Register-Hotkey($text) { $script:registered = $text; [pscustomobject]@{ Keys = $text } | Add-Member ScriptMethod Dispose { } -PassThru }
-$S = @{ Visible = $false; Mode = 'empty'; Capture = $false }
+$S = @{ Visible = $false; Mode = 'empty'; Capture = $false }; $filesAtOnce = $null
 $readers = New-Readers 4; $nowReaders = New-Readers 4
 $readings = New-Object Collections.ArrayList
 $readingTimer = [pscustomobject]@{}
@@ -95,6 +101,16 @@ try {
     Use-Config 'Le chemin réseau est introuvable.'
     Add-Result 'NAS unreachable: the PC copy is used and the reason shown' ($configError -like '*introuvable*copie de ce PC*' -and $buttons.Count -eq 6) $configError
     Read-Config
+    # the gear button: settings file selected if it was read, else its folder; the NAS is not asked again
+    if (-not $env:SystemRoot) { $env:SystemRoot = $tmp; $fakeRoot = $true }   # outside Windows
+    function Start-Process { [CmdletBinding()] param($FilePath, $ArgumentList) $script:explorerArgs = "$ArgumentList" }
+    Remove-Item -LiteralPath (Join-Path $SourceDir $settingsName) -Force   # gone since it was read: still selected, as the NAS is not asked
+    Open-AppFiles; $read = $explorerArgs
+    [IO.File]::WriteAllBytes((Join-Path $SourceDir $settingsName), [IO.File]::ReadAllBytes((Join-Path $appDir $settingsName)))
+    Use-Config 'Le chemin réseau est introuvable.'; Open-AppFiles; $notRead = $explorerArgs
+    Remove-Item function:Start-Process; if ($fakeRoot) { $env:SystemRoot = $null }
+    Add-Result 'Gear button: settings file selected, NAS not asked again' ($read -like '/select,*' -and $notRead -notlike '/select*') "read: Explorer $read; not read: Explorer $notRead"
+    Read-Config
 
     # settings changed on the NAS while the bar runs: read on opening (at most once a minute), applied only if changed
     $configJob = $null; $hk = $null; $registered = $null
@@ -124,6 +140,20 @@ try {
         "shown again: $shownAgain; Ctrl+M still waiting: $($S.PendingButton -eq 1); prompt kept: $promptAgain"
     Test-Change { param($t) $t -replace '(?m)^Clients\s*=.*$', 'Clients =' } @{ Mode = 'none'; Capture = $false; PendingButton = $null }
     Add-Result 'Search locations changed after "introuvable": searched again' ($searchedAgain) "searched again: $searchedAgain"
+    $projJob = 'a list being read'   # it would search again when it arrives: here only the change itself may do it
+    Test-Change { param($t) $t -replace '(?m)^Protocoles\s*=.*$', 'Protocoles =' } @{ Mode = 'loading' }
+    $projJob = $null
+    Add-Result 'Search locations changed during "Chargement": searched again' ($searchedAgain) "searched again: $searchedAgain"
+    # a list of files open (two Manip) when the buttons change: the list comes back, by the button's name; never a file not chosen
+    $filesAtOnce = @{ 2 = @('v1', 'v2') }; $invoked = $null
+    Test-Change { param($t) $t -replace '(?m)^Dossier\s*=.*$', "Dossier = folder | Shortcut=D`nProtocole = file | Pattern=protocole | Shortcut=P" } `
+        @{ Mode = 'chooseFile'; PickLabel = 'Manip'; Folder = [pscustomobject]@{ Name = 'RD042 Essai stabilité' } }
+    $twoBack = $invoked -eq 2
+    $filesAtOnce = @{ 1 = @('v2') }; $invoked = $null
+    Test-Change { param($t) $t -replace '(?m)^Bouton 6 .*$', 'Protocole = file | Pattern=protocole | Shortcut=P' } @{ Mode = 'chooseFile'; PickLabel = 'Manip' }
+    $oneNotOpened = $null -eq $invoked
+    $filesAtOnce = $null
+    Add-Result 'Buttons changed, list of files open: list shown again' ($twoBack -and $oneNotOpened) "2 Manip: list again (Manip now 3rd button): $twoBack; 1 Manip left: nothing opened: $oneNotOpened"
     [IO.File]::WriteAllBytes($iniPath, $iniBytes)
     $S.Visible = $false; $S.Mode = 'empty'; $S.Folder = $null; $S.Capture = $false
     Read-Config
@@ -199,6 +229,10 @@ try {
     $gone = (Get-TmpPath 'nas/RD999') + '|RD999'
     $null = Start-Reading $readFiles @{ path = ($gone -split '\|')[0] } 'Complete-RecentScan' $gone; Wait-Readings
     Add-Result 'Recent folder gone: no squares' (@(Get-RecentMinis 0 ([pscustomobject]@{ Key = $gone; Kind = 'folder' }) $false).Count -eq 0) 'none'
+    $real = $ast.Find({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Start-RecentScan' }, $false)
+    . ([scriptblock]::Create($real.Extent.Text))   # the real one, in place of the stand-in
+    $S.Recents = @([pscustomobject]@{ Key = $key; Kind = 'folder' }); Start-RecentScan; Wait-Readings
+    Add-Result 'Squares of items no longer recent are forgotten' ($recentMinis.Count -eq 1 -and $recentMinis.ContainsKey($key)) "kept: $($recentMinis.Count) (the recent folder; the one gone from the list dropped)"
     $prot = [pscustomobject]@{ Key = (Get-TmpPath 'protocoles/A') + '|PR012 ELISA'; Kind = 'protocol'; Name = 'PR012 ELISA'; Number = '12' }
     $pm = (@(Get-RecentMinis 0 $prot $false) | ForEach-Object Letter) -join ' '
     Add-Result 'Recent protocol: P and W squares' ($pm -eq 'P W') "squares: $pm"

@@ -4,7 +4,7 @@
 ## Executive Summary
 RD Browser is a search bar near the Windows clock that finds RD folders, protocols and client projects on the NAS and opens their files. The code is in good shape: no bug was found that gives a wrong result, and the new recent-item squares follow the existing patterns. This review looked mainly for **slowness**, and measured it rather than guessing. **The most important point:** each time the list of folders is refreshed (at most once a minute, when the bar is opened), the bar does a preparation step on the window itself that took **about 3 seconds for 3,000 folders** in the test. During that time the bar does not react to typing. The fix moves that step out of sight and makes it about 10 times cheaper (finding 1). Opening the bar also reads the settings file on the NAS while the window waits (finding 2), so a slow NAS delays the bar.
 
-> **Status on 2026-12-09:** all 10 findings are fixed on branch `claude/awesome-hypatia-l0hd3o`, and the checks now live in `tests/Check-RDBar.ps1` (45 checks after the follow-up reviews below, all passing). Every search gives the same results as before, measured on the same list. Measured results are in [Results after the changes](#results-after-the-changes). Still to do: try the window on one Windows PC before the NAS (README, "Releasing a new version").
+> **Status on 2026-12-09:** all 10 findings are fixed on branch `claude/awesome-hypatia-l0hd3o`, and the checks now live in `tests/Check-RDBar.ps1` (49 checks after the follow-up reviews below, all passing). Every search gives the same results as before, measured on the same list. Measured results are in [Results after the changes](#results-after-the-changes). Still to do: try the window on one Windows PC before the NAS (README, "Releasing a new version").
 
 ## Project Overview
 
@@ -184,15 +184,16 @@ A second, line-by-line review of the whole branch (recent squares and the change
 | G | README said a settings change applies "within a minute" | Says when it really applies | n/a |
 | H | One timing of the check script mostly measured its own waiting | Times only the start of the readings | n/a |
 
-## Three more review rounds (2026-12-09)
+## More review rounds (2026-12-09)
 
-After the follow-up above, the branch went through three more "fix, then review again" rounds. Each round fixed everything it found, and the check script was run after each one.
+After the follow-up above, the branch went through five more "fix, then review again" rounds. Each round fixed everything it found, and the check script was run after each one.
 
 | Round | What was found | What was done | Checks after |
 |---|---|---|---|
 | 1 | Changed settings could still lose the highlighted line, or a key pressed while a folder was re-shown; Ctrl+letter on a recent item whose files were not read yet only blinked; the tray's "Ouvrir l'emplacement" made the bar wait for the NAS; idle readers were kept for ever | Place kept (line, lists, pressed key mapped by button name); Ctrl+letter acts once the files are known; Explorer waits for the NAS, not the bar; idle readers let go after 2 minutes | 43 / 43 |
 | 2 | The folder list shared the background readers, so it could queue behind recent folders; a set of readers that failed to start would stop every reading | Folder list read by the set the person waits on; a broken set falls back to one fresh reader per reading, as before | 45 / 45 |
 | 3 | Code: nothing new. Check script: the "readers that cannot be set up" check could stop the script early on Windows PowerShell 5.1; this report was out of date | Check made the same on 5.1 and 7; this section added | 45 / 45 |
+| 4 | The gear button asked the NAS whether the settings file exists while the bar waited; "Chargement…" could stay if the settings removed the locations being read; an open list of files closed when the buttons changed; Ctrl+number worked in a folder but not on a recent item; squares of items no longer recent were kept for ever | Gear uses the last settings reading; search again while loading; the list comes back (never a file not chosen); Ctrl+number on recent items; old squares forgotten | 49 / 49 |
 
 Not tested here: the window itself and Windows PowerShell 5.1 (one Windows PC, README "Releasing a new version").
 
