@@ -10,6 +10,7 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 | `RD_Browser.ini` | Shared settings |
 | `Setup/Setup.cmd`, `Setup/Uninstall.cmd` | Install / remove on a PC |
 | `Setup/Nouveautes.txt` | "What's new" message, shown once to each person whenever its text changes |
+| `tests/Check-RDBar.ps1` | Checks the program before a release (not needed on the NAS) |
 
 **Install:** double-click `Setup\Setup.cmd` on the NAS. **Remove:** `Setup\Uninstall.cmd`, which also deletes that PC's personal settings.
 
@@ -30,7 +31,7 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 
 ## Settings (`RD_Browser.ini`)
 
-A text file, edited in Notepad and read each time the bar opens. Each line is `Name = value`, followed by optional `| Option=value` parts:
+A text file, edited in Notepad. The bar reads it again when it opens, at most once a minute and out of sight, so a slow NAS never delays it; a change is applied within a minute, the default shortcut included. Each line is `Name = value`, followed by optional `| Option=value` parts:
 
 ```ini
 [QuickLinks]
@@ -76,3 +77,8 @@ Each PC also keeps its own links, colours, shortcut and recent items in `%LOCALA
 **Security:** every PC runs the NAS's `RD_Bar.ps1`, so only one or two people should be able to edit that folder.
 
 **Code changes:** keep one file (the update copies only that one), saved as UTF-8 with BOM. The table of contents is at the top of the script. Reviews are in `docs/review-reports/`.
+Before each release, run the checks (no NAS needed, nothing on the PC is changed); every line must say PASS. The window itself still needs a try on one PC (step 3).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\Check-RDBar.ps1
+```

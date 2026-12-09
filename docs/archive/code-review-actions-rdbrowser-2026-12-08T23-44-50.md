@@ -1,6 +1,8 @@
 # Review Actions: RD Browser
 *Generated: 2026-12-08T23-44-50 · Source: docs/review-reports/code-review-rdbrowser-2026-12-08.md*
 
+> **Status 2026-12-09: done.** Both components, the three Medium items and the Low items were applied on branch `claude/awesome-hypatia-l0hd3o`; results in the review report, "Results after the changes".
+
 ## Overview
 RD Browser is a PowerShell/WPF search bar for RD folders, protocols and client projects on the NAS. This remediation covers 2 High findings, both about speed on the window thread: the folder-list preparation (`$scanTimer`) and the settings read on each opening (`Show-Bar` → `Read-Config`). Medium findings are listed as optional scope.
 

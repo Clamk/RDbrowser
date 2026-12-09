@@ -13,7 +13,7 @@
 #   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
 #   Nouveautés : Setup\Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
-#   Réglages : RD_Browser.ini (relu à chaque ouverture). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
+#   Réglages : RD_Browser.ini (relu à l'ouverture, au plus une fois par minute, sans faire attendre la barre). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
 #   si elle ne démarre pas, l'ancienne est remise aussitôt (RD_Bar.previous.ps1, version_ok.txt, version_annulee.txt).
 #
 # Contents (each section starts with a line "# ------ name"):
@@ -25,6 +25,7 @@
 #   global shortcut ........... the key that opens the bar from anywhere
 #   window .................... the window's layout (XAML)
 #   colours ................... light/dark mode and colour schemes
+#   background readers ........ reading the NAS out of sight (4 readers, set up once and reused)
 #   state and rendering ....... the bar's situation ($S.Mode) and drawing it
 #   cards ..................... the shortcut column (one card design, shared with recent items)
 #   "Récemment ouverts" ....... the last items opened on this PC
@@ -51,13 +52,13 @@ $shortcuts  = 'Startup', 'Programs' | ForEach-Object { Join-Path ([Environment]:
 
 function Get-RunArgs($script) { "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$script`" -SourceDir `"$SourceDir`"" }
 
-# ---------------------------------------------------------------- application icon: the kidney with calyces, white on the Sarcelle teal
+# ---------------------------------------------------------------- application icon: the kidney with calyces, white on the Pétrole blue
 $kidneyPath = 'M13,3 C17.5,3 20,7 20,12 C20,17 17.5,21 13,21 C9,21 6,19 6,16 C6,14 8,13.5 8,12 C8,10.5 6,10 6,8 C6,5 9,3 13,3 Z M8,12 L11.5,12 L15,8.5 M11.5,12 L16,12 M11.5,12 L15,15.5'
 $icoFile    = Join-Path $appDir 'RD_Browser_petrole.ico'   # a new name when the colour changes: Windows caches icons by file name
 
 function New-AppIconPng([int]$size) {   # the icon drawn at one size, as PNG bytes
     # Drawn with System.Drawing, like the former "RD" icon: the kidney outline ($kidneyPath) is only curves and lines,
-    # so it is rebuilt here segment by segment (same points), then scaled into the teal square.
+    # so it is rebuilt here segment by segment (same points), then scaled into the blue square.
     Add-Type -AssemblyName System.Drawing
     $bmp = New-Object Drawing.Bitmap($size, $size, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [Drawing.Graphics]::FromImage($bmp)
@@ -74,8 +75,8 @@ function New-AppIconPng([int]$size) {   # the icon drawn at one size, as PNG byt
     $square.AddArc((New-Object Drawing.RectangleF($e, $e, $d, $d)), [float]0, [float]90)
     $square.AddArc((New-Object Drawing.RectangleF($z, $e, $d, $d)), [float]90, [float]90)
     $square.CloseFigure()
-    $teal = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 0x08, 0x6F, 0x8E))
-    $g.FillPath($teal, $square)
+    $blue = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 0x08, 0x6F, 0x8E))   # Pétrole #086F8E
+    $g.FillPath($blue, $square)
 
     function IconPt($x, $y) { New-Object Drawing.PointF([float]$x, [float]$y) }   # one point of the 24 x 24 drawing
     $kidney = New-Object Drawing.Drawing2D.GraphicsPath
@@ -99,7 +100,7 @@ function New-AppIconPng([int]$size) {   # the icon drawn at one size, as PNG byt
     $pen.StartCap = [Drawing.Drawing2D.LineCap]::Round; $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round
     $pen.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
     $g.DrawPath($pen, $kidney)
-    $g.Dispose(); $pen.Dispose(); $teal.Dispose(); $kidney.Dispose(); $square.Dispose()
+    $g.Dispose(); $pen.Dispose(); $blue.Dispose(); $kidney.Dispose(); $square.Dispose()
 
     $ms = New-Object IO.MemoryStream
     $bmp.Save($ms, [Drawing.Imaging.ImageFormat]::Png)
@@ -128,7 +129,7 @@ function Save-AppIco {   # the icon file for the Start menu and start-up shortcu
 
 function Update-ShortcutIcons {   # also brings PCs installed before the kidney icon up to date
     try {
-        Save-AppIco
+        if (-not (Test-Path -LiteralPath $icoFile)) { Save-AppIco }   # drawn once; a new design gets a new file name ($icoFile)
         if (-not (Test-Path -LiteralPath $icoFile)) { return }   # no kidney file: shortcuts keep the icon they have
         $shell = New-Object -ComObject WScript.Shell
         foreach ($path in $shortcuts) {
@@ -213,28 +214,39 @@ function ConvertFrom-Settings([string]$text) {
     [pscustomobject]@{ Hotkey = $hotkey; SearchPaths = @($lists.SearchPaths); QuickLinks = @($lists.QuickLinks); Buttons = @($lists.Buttons); Warnings = @($warnings) }
 }
 
-function Read-Config {
-    # The shared settings first; if they cannot be read (NAS unreachable, file missing), the copy on this PC is used
-    # and $configError says why, so the bar can show it instead of failing silently. Lines that could not be understood
-    # are named the same way.
+# Reads the shared settings file; returns its bytes, or the reason it could not be read (text). Also run by a background reader
+# (Update-Config), which does not see this script's functions: so it is written out in full, using nothing else.
+$readSettings = {
+    param($path)
+    try { , [IO.File]::ReadAllBytes($path) }
+    catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $e.Message -replace '\s+', ' ' }   # the plain reason, not "Exception calling ..."
+}
+
+function Read-Config {   # at start-up: the shared settings, read now (the window is not up yet, so nothing waits for it)
+    Use-Config (& $readSettings (Join-Path $SourceDir $settingsName))
+}
+
+function Use-Config($read) {
+    # $read: the shared file's bytes, or why it could not be read (NAS unreachable, file missing). In that case the copy
+    # on this PC is used and $configError says why, so the bar can show it instead of failing silently. Lines that could
+    # not be understood are named the same way.
+    $script:configStamp = Get-Date
+    $script:configRead = if ($read -is [byte[]]) { [Convert]::ToBase64String($read) } else { "$read" }   # to tell a change (Complete-Config)
     $script:configError = $null
     $shared = Join-Path $SourceDir $settingsName
     $local  = Join-Path $appDir $settingsName
     $script:config = $null
-    try {
-        $bytes = [IO.File]::ReadAllBytes($shared)
-        $script:config = ConvertFrom-Settings (Get-SettingsText $bytes)
+    if ($read -is [byte[]]) {
+        try { $script:config = ConvertFrom-Settings (Get-SettingsText $read) } catch { }
         # keep this PC's copy identical to the shared one, so a later fallback is not out of date
         if ($SourceDir -ne $appDir) {
             $copy = $null; try { $copy = [IO.File]::ReadAllBytes($local) } catch { }
-            if (-not $copy -or [Convert]::ToBase64String($copy) -ne [Convert]::ToBase64String($bytes)) {
-                try { $null = New-Item -ItemType Directory -Force $appDir; [IO.File]::WriteAllBytes($local, $bytes) } catch { }
+            if (-not $copy -or [Convert]::ToBase64String($copy) -ne $configRead) {
+                try { $null = New-Item -ItemType Directory -Force $appDir; [IO.File]::WriteAllBytes($local, $read) } catch { }
             }
         }
-    } catch {
-        $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }   # the plain reason, not "Exception calling ..."
-        $why = $e.Message -replace '\s+', ' '
-        $script:configError = "Réglages partagés illisibles ($shared) : $why - copie de ce PC utilisée."
+    } else {
+        $script:configError = "Réglages partagés illisibles ($shared) : $read - copie de ce PC utilisée."
         try { $script:config = ConvertFrom-Settings (Get-SettingsText ([IO.File]::ReadAllBytes($local))) } catch { }
     }
     if (-not $config) {
@@ -388,8 +400,7 @@ function Find-NumberedFolder($loc, $number) {   # PR12 finds PR012, PR12, PR-012
     # Only the list read in the background (instant). The NAS is never asked while typing: that listed the whole folder
     # at each key, and froze the bar on a slow network. If the list is over a minute old, a new one is read; the caller
     # shows "Chargement…" and searches again when it arrives (so a folder created a moment ago is still found).
-    $known = $projIndex | Where-Object { $_.Loc -eq $loc.Name -and -not $_.Docs -and $_.Name -match $rx } | Select-Object -First 1
-    if ($known) { return $known }
+    foreach ($p in $projIndex) { if ($p.Loc -eq $loc.Name -and -not $p.Docs -and $p.Name -match $rx) { return $p } }
     if ($null -eq $projIndex -or ((Get-Date) - $projStamp).TotalSeconds -ge 60) { Start-ProjectScan }
 }
 
@@ -798,7 +809,7 @@ $window.FindName('PaletteIco').Data = $icons.palette
 $linkIcons = @{ calculatrice = 'calc'; document = 'doc'; carton = 'box'; tableau = 'sheet'; web = 'globe'; dossier = 'folder'; rein = 'rein'; cellule = 'cellule'
                horloge = 'horloge'; calendrier = 'calendrier'; fiole = 'fiole'; microscope = 'microscope'; thermometre = 'thermometre'; congelateur = 'congelateur'; pipette = 'pipette'; tube = 'tube'; seringue = 'seringue'; planning = 'planning'; liste = 'liste'; equipe = 'equipe' }
 
-# ---------------------------------------------------------------- colours (each PC remembers its mode and scheme; first time follows Windows, scheme Sarcelle)
+# ---------------------------------------------------------------- colours (each PC remembers its mode and scheme; first time follows Windows, scheme Pétrole)
 # Each scheme: id saved in scheme.txt, name shown in the picker, accent tint of the window surface,
 # then six colours per mode: card, links rail, text, accent, text on accent, error. Everything else is mixed from them.
 function New-Scheme($id, $name, $tint, $light, $dark) { [pscustomobject]@{ Id = $id; Name = $name; Tint = $tint; L = -split $light; D = -split $dark } }
@@ -862,6 +873,47 @@ function Show-Picker([bool]$open) {
     else { $PaletteBtn.ClearValue([Windows.Controls.Border]::BackgroundProperty) }
 }
 function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -Force $appDir; Set-Content -LiteralPath $file $value -Encoding ASCII } catch { } }
+
+# ---------------------------------------------------------------- background readers
+# Reading the NAS can take seconds, so the window never does it after start-up: up to 4 readers, set up once and reused,
+# read out of sight, and the window collects each result when it is ready (checked every 100 ms). Each reading names the
+# function that receives its result, e.g. Start-Reading $readFiles @{ path = $folder } 'Complete-FolderFiles'.
+# A reader does not see this script's functions or variables: what it runs ($readFiles ...) uses only what it is given.
+$readers = [runspacefactory]::CreateRunspacePool(1, 4)   # 4: one slow folder does not hold up the others
+$readers.Open()
+$readings = New-Object Collections.ArrayList   # readings whose result has not been collected yet
+$readingTimer = New-Object Windows.Threading.DispatcherTimer
+$readingTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+$readingTimer.Add_Tick({ Receive-Readings })
+
+function Start-Reading([scriptblock]$work, [hashtable]$params, [string]$done, $tag, [int]$wait = 0) {
+    # $done receives the reading (its .Tag, .Failed) and the result. $wait: milliseconds the window may wait for a quick
+    # result, to draw it in one go; if it came in time, it has already been given to $done (.Collected is set).
+    $ps = [powershell]::Create()
+    $ps.RunspacePool = $readers
+    [void]$ps.AddScript($work, $true).AddParameters($params)   # $true: nothing is left behind in the reader for the next reading
+    $job = @{ PS = $ps; Handle = $ps.BeginInvoke(); Done = $done; Tag = $tag; Failed = $false; Collected = $false }
+    if ($wait -and $job.Handle.AsyncWaitHandle.WaitOne($wait)) { Complete-Reading $job; return $job }
+    [void]$readings.Add($job); $readingTimer.Start()
+    $job
+}
+
+function Complete-Reading($job) {   # gives a finished reading's result to its function
+    $out = @()
+    try { $out = @($job.PS.EndInvoke($job.Handle)) } catch { }
+    $job.Failed = $job.PS.HadErrors
+    $job.PS.Dispose()
+    $job.Collected = $true
+    $null = & $job.Done $job $out
+}
+
+function Receive-Readings {   # the timer: collects every finished reading; stops when none is left
+    foreach ($job in @($readings | Where-Object { $_.Handle.IsCompleted })) { $readings.Remove($job); Complete-Reading $job }
+    if (-not $readings.Count) { $readingTimer.Stop() }
+}
+
+# A folder's files (root only); 'missing' if the folder is gone or cannot be opened
+$readFiles = { param($path) try { $d = [IO.DirectoryInfo]$path; if ($d.Exists) { $d.GetFiles() } else { 'missing' } } catch { 'missing' } }
 
 # ---------------------------------------------------------------- state and rendering
 # The bar is always in exactly one situation, $S.Mode; the screen (Render) and the keys both follow it:
@@ -999,7 +1051,7 @@ function Build-Tiles {   # the shortcut column: only what exists; Entrée opens 
     $Tiles.ItemsSource = @(for ($i = 0; $i -lt $buttons.Count; $i++) {
         $b = $buttons[$i]; $found = @($S.Matches[$i])
         if ($b.Type -notin 'folder', 'file') { continue }   # buttons of any other type are not set up yet: hidden
-        $letter = if ($b.Shortcut) { "$($b.Shortcut)".ToUpper() } else { "$($i + 1)" }
+        $letter = Get-ButtonLetter $i
         $key = "Ctrl+$letter"
         if ($b.Type -eq 'folder') {
             $sel = $m -eq 'folder' -and $S.Sel -lt 0
@@ -1081,46 +1133,29 @@ function New-RecentCard($i, $r) {   # one card of the list: icon and colour by k
 # Small squares on each recent item: one per key file that exists, to open it in one click (or Ctrl+letter on the highlighted item).
 # Folders: read in the background each time the bar opens (Start-RecentScan); the last result is kept, so squares show at once
 # and are corrected when the reading ends. Protocols: their PDF and Word come from the background list, nothing more to read.
-$recentMinis = @{}                               # recent item's key -> its squares, as last found
-$recentJobs  = New-Object Collections.ArrayList  # folders being read
-$recentTimer = New-Object Windows.Threading.DispatcherTimer
-$recentTimer.Interval = [TimeSpan]::FromMilliseconds(100)
-$recentTimer.Add_Tick({
-    $changed = $false
-    foreach ($job in @($recentJobs | Where-Object { $_.Handle.IsCompleted })) {
-        $recentJobs.Remove($job)
-        if (Complete-RecentScan $job) { $changed = $true }
-    }
-    if (-not $recentJobs.Count) { $recentTimer.Stop() }
-    if ($changed -and $S.Visible -and $S.Mode -eq 'recent') { Render }   # redrawn only when a square appeared, went or changed
-})
+$recentMinis = @{}   # recent item's key -> its squares, as last found
 
 function New-Mini($act, $letter, $tint, $tip, $count) {   # one square; Act = button number, or 'pdf' / 'word' for a protocol
     [pscustomobject]@{ Act = $act; Letter = $letter; Tint = $tint; Folder = ($tint -eq 'folder'); Tip = $tip; Count = $(if ($count -gt 1) { "$count" } else { '' }) }
 }
 
-function Start-RecentScan {
+function Start-RecentScan {   # each recent folder's files, read out of sight (not twice at once)
     foreach ($r in @($S.Recents)) {
-        if ($r.Kind -eq 'protocol' -or @($recentJobs | Where-Object { $_.Key -eq $r.Key }).Count) { continue }
-        $ps = [powershell]::Create()
-        [void]$ps.AddScript({ param($path)
-            try { $d = [IO.DirectoryInfo]$path; if ($d.Exists) { $d.GetFiles() } else { 'missing' } } catch { 'missing' }
-        }).AddArgument([string](($r.Key -split '\|')[0]))
-        [void]$recentJobs.Add(@{ PS = $ps; Handle = $ps.BeginInvoke(); Key = $r.Key })
+        if ($r.Kind -eq 'protocol' -or @($readings | Where-Object { $_.Done -eq 'Complete-RecentScan' -and $_.Tag -eq $r.Key }).Count) { continue }
+        [void](Start-Reading $readFiles @{ path = [string](($r.Key -split '\|')[0]) } 'Complete-RecentScan' $r.Key)
     }
-    if ($recentJobs.Count) { $recentTimer.Start() }
 }
 
 function Get-MinisText($list) { (@($list) | ForEach-Object { "$($_.Letter)$($_.Count)$($_.Tint)|$($_.Tip)" }) -join ';' }
 
-function Complete-RecentScan($job) {   # a recent folder has been read: which of its key files exist (same rules as the shortcut column)
-    $out = @()                         # returns $true when its squares are not the same as before
-    try { $out = @($job.PS.EndInvoke($job.Handle)) } catch { }
-    $job.PS.Dispose()
-    $before = if ($recentMinis.ContainsKey($job.Key)) { Get-MinisText $recentMinis[$job.Key] } else { $null }
-    if ($out.Count -eq 1 -and $out[0] -is [string]) { $recentMinis[$job.Key] = @() }   # folder gone or unreachable: no squares
-    else { $recentMinis[$job.Key] = @(Get-FolderMinis @(Get-FolderFiles $out)) }
-    $before -ne (Get-MinisText $recentMinis[$job.Key])
+function Complete-RecentScan($job, $out) {   # a recent folder has been read: which of its key files exist (same rules as the shortcut column)
+    $key = $job.Tag
+    $before = if ($recentMinis.ContainsKey($key)) { Get-MinisText $recentMinis[$key] } else { $null }
+    if ($out.Count -eq 1 -and $out[0] -is [string]) { $recentMinis[$key] = @() }   # folder gone or unreachable: no squares
+    else { $recentMinis[$key] = @(Get-FolderMinis @(Get-FolderFiles $out)) }
+    $changed = $before -ne (Get-MinisText $recentMinis[$key])
+    if ($changed -and $S.Visible -and $S.Mode -eq 'recent') { Render }   # redrawn only when a square appeared, went or changed
+    $changed
 }
 
 function Get-ButtonLetter($i) { $b = $buttons[$i]; if ($b.Shortcut) { "$($b.Shortcut)".ToUpper() } else { "$($i + 1)" } }   # its Ctrl key
@@ -1140,7 +1175,7 @@ function Get-FolderMinis($all) {   # a folder's squares: the folder itself, then
 
 function Get-RecentMinis($i, $r, $sel) {   # the squares of recent item $i, ready to draw
     $list = if ($r.Kind -eq 'protocol') {
-        $p = if ($projIndex) { Find-Recent $r @($projIndex | Where-Object Docs) }
+        $p = if ($projIndex) { Find-Recent $r $projDocs }
         if ($p.Docs.Pdf)  { New-Mini 'pdf' 'P' 'pdf' "PDF · $(Split-Path $p.Docs.Pdf -Leaf) (Ctrl+P)" 1 }
         if ($p.Docs.Word) { New-Mini 'word' 'W' 'doc' "Word · $(Split-Path $p.Docs.Word -Leaf) (Ctrl+W)" 1 }
     } else { $recentMinis[$r.Key] }
@@ -1166,20 +1201,25 @@ function Open-Recent($i) {   # shows the item in the bar again, as if its code h
     $Box.CaretIndex = $Box.Text.Length
 }
 
-function Get-Plain($text) {   # lower case without accents, so "stabilite" finds "Stabilité"
-    $d = "$text".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD)
-    -join ($d.ToCharArray() | Where-Object { [Globalization.CharUnicodeInfo]::GetUnicodeCategory($_) -ne 'NonSpacingMark' })
-}
-
-function Test-Word($name, $word) {   # short words (IF, WB, IL: 3 letters or less) must stand alone; longer ones may be part of a word
-    if ($word.Length -le 3) { return $name -match ('(?<![a-z0-9])' + [regex]::Escape($word) + '(?![a-z0-9])') }
-    $name.Contains($word)
+function Get-Plain($text) {   # lower case without accents (accents are split off, then removed), so "stabilite" finds "Stabilité"
+    "$text".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD) -replace '\p{Mn}', ''   # same in $readFolderList
 }
 
 function Find-ByWords($text) {   # ELISA finds "PR012 ELISA IL-6" ... in the locations marked "Words": true; several words must all appear
     $words = @((Get-Plain $text) -split '[\s_-]+' | Where-Object { $_ })
     if (-not $words.Count) { return @() }
-    @($projIndex | Where-Object { $_.Words -and $(  $n = $_.Plain; -not @($words | Where-Object { -not (Test-Word $n $_) }).Count  ) } | Sort-Object Name)
+    # short words (IF, WB, IL: 3 letters or less) must stand alone; longer ones may be part of a word
+    $alone = @(foreach ($w in $words) { if ($w.Length -le 3) { [regex]('(?<![a-z0-9])' + [regex]::Escape($w) + '(?![a-z0-9])') } else { '' } })
+    $hits = foreach ($p in $projIndex) {   # a plain loop: this runs at each key typed, on the whole list
+        if (-not $p.Words) { continue }
+        $all = $true
+        for ($k = 0; $k -lt $words.Count; $k++) {
+            $in = if ($alone[$k]) { $alone[$k].IsMatch($p.Plain) } else { $p.Plain.Contains($words[$k]) }
+            if (-not $in) { $all = $false; break }
+        }
+        if ($all) { $p }
+    }
+    @($hits)   # in name order, like the list
 }
 
 function Update-FromInput {   # searches what was typed, then sets the mode
@@ -1195,7 +1235,7 @@ function Update-FromInput {   # searches what was typed, then sets the mode
         }
         elseif ($null -eq $projIndex) { $loading = $true; Start-ProjectScan }
         else {   # PR12: the protocol(s) numbered 12, in any subfolder
-            $found = @($projIndex | Where-Object { $_.Docs -and $_.Loc -eq $q.Loc.Name -and $_.Number -eq $q.Number } | Sort-Object Enterprise)
+            $found = @($projDocs | Where-Object { $_.Loc -eq $q.Loc.Name -and $_.Number -eq $q.Number } | Sort-Object Enterprise)
         }
     }
     elseif ($q.Kind -in 'project', 'word') {
@@ -1245,20 +1285,15 @@ function Select-Folder($folder) {   # shows one folder or protocol; a folder's f
     }
     $S.Mode = 'folder'
     if ($act -is [int]) { $S.PendingButton = $act }   # done as soon as the folder's files are known (Complete-FolderFiles)
-    $ps = [powershell]::Create()
-    [void]$ps.AddScript({ param($path) try { ([IO.DirectoryInfo]$path).GetFiles() } catch { } }).AddArgument([string]$folder.FullName)
-    $job = @{ PS = $ps; Handle = $ps.BeginInvoke(); Shown = $S.Shown }
-    if ($job.Handle.AsyncWaitHandle.WaitOne(250)) { return Complete-FolderFiles $job }   # the usual case: read at once, drawn in one go
+    $job = Start-Reading $readFiles @{ path = [string]$folder.FullName } 'Complete-FolderFiles' $S.Shown 250
+    if ($job.Collected) { return }   # the usual case: read at once, drawn in one go
     $S.FilesLoading = $true   # a slow folder: draw the header and the Dossier card now, the files when they arrive
-    [void]$filesJobs.Add($job); $filesTimer.Start()
     Render
 }
 
-function Complete-FolderFiles($job) {   # the files of a folder have been read: give the shortcuts theirs, list the others
-    $files = @()
-    try { $files = @($job.PS.EndInvoke($job.Handle)) } catch { }
-    $job.PS.Dispose()
-    if ($job.Shown -ne $S.Shown -or $S.Mode -ne 'folder') { return }   # another folder or search since: too late
+function Complete-FolderFiles($job, $files) {   # the files of a folder have been read: give the shortcuts theirs, list the others
+    if ($job.Tag -ne $S.Shown -or $S.Mode -ne 'folder') { return }   # another folder or search since: too late
+    if ($files.Count -eq 1 -and $files[0] -is [string]) { $files = @() }   # gone or cannot be opened: no files
     $S.FilesLoading = $false
     $all = @(Get-FolderFiles $files)
     for ($i = 0; $i -lt $buttons.Count; $i++) { if ($buttons[$i].Type -eq 'file') { $S.Matches[$i] = @(Find-Files $all $buttons[$i]) } }
@@ -1269,14 +1304,6 @@ function Complete-FolderFiles($job) {   # the files of a folder have been read: 
     $b = $S.PendingButton; $S.PendingButton = $null
     if ($null -ne $b -and $S.Visible) { Invoke-Button $b }   # a shortcut key pressed while the files were being read
 }
-
-$filesJobs = New-Object Collections.ArrayList   # folders being read; results of an earlier search are dropped
-$filesTimer = New-Object Windows.Threading.DispatcherTimer
-$filesTimer.Interval = [TimeSpan]::FromMilliseconds(100)
-$filesTimer.Add_Tick({
-    foreach ($job in @($filesJobs | Where-Object { $_.Handle.IsCompleted })) { $filesJobs.Remove($job); Complete-FolderFiles $job }
-    if (-not $filesJobs.Count) { $filesTimer.Stop() }
-})
 
 function Move-Sel($step) {
     $live = @(Get-Live)
@@ -1493,13 +1520,13 @@ $editMenu = New-Menu @(
 
 # ---------------------------------------------------------------- search locations (SearchPaths): folder and document names, read in the background
 # Reading hundreds of folders on the NAS takes seconds, so it is done out of sight; typing then only searches this list.
-$projIndex = $null; $projIndexRoot = $null; $projFail = $false; $projJob = $null; $projStamp = [datetime]::MinValue
+$projIndex = $null; $projDocs = @(); $projIndexRoot = $null; $projFail = $false; $projJob = $null; $projStamp = [datetime]::MinValue
 
-function Start-ProjectScan {   # reads every location's folder names in the background (for codes and words)
-    if (-not $scanSpec.Count -or $projJob) { return }
-    $ps = [powershell]::Create()
-    [void]$ps.AddScript({
-        param($spec)
+# Every location's folder names (for codes and words) and protocols, read by a background reader. Its result is ready to use:
+# each item has its plain name (for word searches) and the list is sorted, so the window has nothing slow left to do.
+$readFolderList = {
+    param($spec)
+    $all = @(
         foreach ($line in $spec) {
             $kind, $words, $name, $prefix, $root = $line -split '\|', 5
             $words = $words -eq '1'
@@ -1520,7 +1547,7 @@ function Start-ProjectScan {   # reads every location's folder names in the back
                         if (-not $g) {
                             $g = [pscustomobject]@{ Name = $base; FullName = $dir; Code = $false; Words = $words; Loc = $name; Number = $num
                                                     Enterprise = $(if ($dir -eq $root) { $name } else { [IO.Path]::GetFileName($dir) })
-                                                    Docs = [pscustomobject]@{ Pdf = $null; Word = $null } }
+                                                    Docs = [pscustomobject]@{ Pdf = $null; Word = $null }; Plain = $null }
                             $groups[$key] = $g
                         }
                         $slot = if ($isPdf) { 'Pdf' } else { 'Word' }
@@ -1535,41 +1562,41 @@ function Start-ProjectScan {   # reads every location's folder names in the back
             try {
                 foreach ($d in [IO.Directory]::GetDirectories($root)) {
                     if ($kind -eq 'num') {   # numbered location: its folders, labelled with the location's name
-                        [pscustomobject]@{ Name = [IO.Path]::GetFileName($d); FullName = $d; Enterprise = $name; Code = $false; Words = $words; Loc = $name }
+                        [pscustomobject]@{ Name = [IO.Path]::GetFileName($d); FullName = $d; Enterprise = $name; Code = $false; Words = $words; Loc = $name; Plain = $null }
                         continue
                     }
                     try {   # client location: client folder > project folders, labelled with the client's name
                         foreach ($p in [IO.Directory]::GetDirectories($d)) {
-                            [pscustomobject]@{ Name = [IO.Path]::GetFileName($p); FullName = $p; Enterprise = [IO.Path]::GetFileName($d); Code = $true; Words = $words }
+                            [pscustomobject]@{ Name = [IO.Path]::GetFileName($p); FullName = $p; Enterprise = [IO.Path]::GetFileName($d); Code = $true; Words = $words; Plain = $null }
                         }
                     } catch { }   # a client folder we may not open: skip it
                 }
             } catch { Write-Error "$name inaccessible" }
         }
-    }).AddArgument([string[]]$scanSpec)
-    $script:projJob = @{ PS = $ps; Handle = $ps.BeginInvoke(); Root = $scanKey }
-    $scanTimer.Start()
+    )
+    # ready to search: plain names (as Get-Plain), sorted by name, so the window only has to keep the list
+    foreach ($x in $all) { $x.Plain = "$($x.Name)".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD) -replace '\p{Mn}', '' }
+    $all | Sort-Object Name
 }
 
-$scanTimer = New-Object Windows.Threading.DispatcherTimer
-$scanTimer.Interval = [TimeSpan]::FromMilliseconds(300)
-$scanTimer.Add_Tick({   # checks whether the background reading has finished
-    if (-not $projJob -or -not $projJob.Handle.IsCompleted) { return }
-    $scanTimer.Stop()
-    $found = @()
-    try { $found = @($projJob.PS.EndInvoke($projJob.Handle)) } catch { }
-    $script:projFail = $projJob.PS.HadErrors -and -not $found.Count   # location unreachable
-    $script:projIndex = @($found | Sort-Object Name | ForEach-Object { $_ | Add-Member -NotePropertyName Plain -NotePropertyValue (Get-Plain $_.Name) -PassThru })
-    $script:projIndexRoot = $projJob.Root
-    $projJob.PS.Dispose()
+function Start-ProjectScan {   # reads the list again, out of sight (not twice at once)
+    if (-not $scanSpec.Count -or $projJob) { return }
+    $script:projJob = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec } 'Complete-ProjectScan' $scanKey
+}
+
+function Complete-ProjectScan($job, $found) {   # the list has been read
     $script:projJob = $null
+    $script:projFail = $job.Failed -and -not $found.Count   # location unreachable
+    $script:projIndex = $found
+    $script:projDocs = @(foreach ($p in $found) { if ($p.Docs) { $p } })   # protocols, kept apart: searched by number, and for recent squares
+    $script:projIndexRoot = $job.Tag
     $script:projStamp = Get-Date
     if ($S.Visible -and $S.Mode -eq 'loading') { Update-FromInput }   # someone was waiting for the list
     elseif ($S.Visible -and $S.Mode -eq 'recent') { Render }            # protocols' squares (PDF, Word) can now be drawn
-})
+}
 
 function Update-ProjectIndex {   # on opening the bar: forget the list if the location changed, refresh it if older than a minute
-    if ($scanKey -ne $projIndexRoot) { $script:projIndex = $null; $script:projIndexRoot = $scanKey; $script:projStamp = [datetime]::MinValue }
+    if ($scanKey -ne $projIndexRoot) { $script:projIndex = $null; $script:projDocs = @(); $script:projIndexRoot = $scanKey; $script:projStamp = [datetime]::MinValue }
     if ($scanSpec.Count -and ((Get-Date) - $projStamp).TotalSeconds -gt 60) { Start-ProjectScan }
 }
 
@@ -1579,14 +1606,38 @@ function Find-Projects($q) {
     $start = '(?<![a-z])' + [regex]::Escape($q.Letters)
     $any = $start + '([a-z]{0,6})[\s_-]*(\d+)'   # a code starting with the letters: rest of its letters, then its number
     $rx = if ($null -eq $q.Number) { $any } else { $start + '[\s_-]*0*' + $q.Number + '(?!\d)' }
-    @($projIndex | Where-Object { $_.Code -and $_.Name -match $rx } |
-        Sort-Object @{ Expression = { [regex]::Match($_.Name, $any, 'IgnoreCase').Groups[1].Value } },
+    $hits = foreach ($p in $projIndex) { if ($p.Code -and $p.Name -match $rx) { $p } }   # a plain loop: fast on a long list
+    @($hits | Sort-Object @{ Expression = { [regex]::Match($_.Name, $any, 'IgnoreCase').Groups[1].Value } },
                     @{ Expression = { [long][regex]::Match($_.Name, $any, 'IgnoreCase').Groups[2].Value } }, Name)
 }
 $projListMax = 30   # longest list of folders; beyond that, the person is asked to type the number
 $pickRows = 8       # lines of a list shown at once (the bar would not fit on screen otherwise)
 
 # ---------------------------------------------------------------- actions
+$configJob = $null
+function Update-Config {   # on opening the bar: the shared settings again if over a minute old, read out of sight (a slow NAS never delays the bar)
+    if ($configJob -or ((Get-Date) - $configStamp).TotalSeconds -lt 60) { return }
+    $script:configJob = Start-Reading $readSettings @{ path = (Join-Path $SourceDir $settingsName) } 'Complete-Config'
+}
+
+function Complete-Config($job, $out) {   # the shared settings have been read: applied only if the file, or why it cannot be read, changed
+    $script:configJob = $null
+    $read = if ($out.Count -eq 1 -and $out[0] -is [byte[]]) { , [byte[]]$out[0] } elseif ($out.Count) { "$($out[0])" } else { 'lecture impossible' }
+    $key = if ($read -is [byte[]]) { [Convert]::ToBase64String($read) } else { $read }
+    if ($key -eq $configRead) { $script:configStamp = Get-Date; return }   # the usual case: nothing changed
+    $before = $hotkey
+    Use-Config $read
+    $recentMinis.Clear()   # the buttons may have changed: the squares are found again
+    Update-ProjectIndex    # a changed search location: its list is read again
+    Build-Links
+    if ($hotkey -ne $before -and -not $S.Capture) {   # a new default shortcut in the settings: listened to now, not at the next start
+        $h = Register-Hotkey $hotkey
+        if ($h) { if ($hk) { $hk.Dispose() }; $script:hk = $h; Update-HotkeyLabels }
+        else { $script:hotkey = $before }   # taken by another program: the current one keeps working
+    }
+    if ($S.Visible) { Start-RecentScan; Update-FromInput }   # what is on screen, with the new settings
+}
+
 function Hide-Bar {
     $S.HoverSaved = $null; $S.RecentAct = $null
     if ($S.Capture) { Complete-Capture '' }
@@ -1596,7 +1647,7 @@ function Hide-Bar {
 
 function Show-Bar {
     if (-not $S.Visible) {
-        Read-Config
+        Update-Config
         Update-ProjectIndex
         Build-Links
         Read-MyLinks
@@ -1786,8 +1837,8 @@ $window.Add_PreviewKeyDown({
         if ($key -eq 'P') { return Open-Doc 'pdf' }
         if ($key -eq 'W') { return Open-Doc 'word' }
     }
+    $letter = $key -replace '^(D|NumPad)(\d)$', '$2'   # the key as a button letter (Get-ButtonLetter): M, or 1 for Ctrl+1
     if ($mods -eq 'Control' -and $S.Mode -eq 'recent' -and $S.Sel -ge 0) {   # highlighted recent item: Ctrl+letter = its square
-        $letter = $key -replace '^(D|NumPad)(\d)$', '$2'
         $m = @(Get-RecentMinis $S.Sel @($S.Recents)[$S.Sel] $true) | Where-Object { $_.Letter -eq $letter } | Select-Object -First 1
         if ($m) { return Invoke-RecentMini $S.Sel $m.Act }
         $known = if (@($S.Recents)[$S.Sel].Kind -eq 'protocol') { 'P', 'W' }
@@ -1797,7 +1848,7 @@ $window.Add_PreviewKeyDown({
     }
     if ($mods -eq 'Control' -and $S.Mode -eq 'folder') {
         for ($i = 0; $i -lt $buttons.Count; $i++) {
-            if ($digit -eq $i + 1 -or ($buttons[$i].Shortcut -and $key -eq "$($buttons[$i].Shortcut)")) { return Invoke-Button $i }
+            if ($letter -eq (Get-ButtonLetter $i) -or $digit -eq $i + 1) { return Invoke-Button $i }   # its letter; its number works too
         }
     }
     $e.Handled = $false
@@ -1842,7 +1893,6 @@ function Add-MenuItem($text, $action) { $item = $menu.Items.Add($text); $item.Ad
 $miOpen = Add-MenuItem 'Ouvrir RD Browser' { Show-Bar }
 $miOpen.Font = New-Object Drawing.Font($miOpen.Font, 'Bold')
 $null = Add-MenuItem "Ouvrir l'emplacement des dossiers RD" {
-    Read-Config
     try { Start-Process -FilePath $root -EA Stop } catch { $tray.ShowBalloonTip(4000, 'RD Browser', "Impossible d'accéder à $root", 'Warning') }
 }
 $null = Add-MenuItem 'Ouvrir les fichiers de RD Browser (réglages)' { Open-AppFiles }
