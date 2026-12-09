@@ -142,6 +142,19 @@ try {
     $mine = Start-Reading { 'files' } @{} 'Complete-Test' $null 250 -Now
     Add-Result 'A folder asked for does not wait behind background readings' ($mine.Collected -and -not $other.Collected) "with 4 slow background readings: own folder read at once: $($mine.Collected); a 5th background one waited: $(-not $other.Collected)"
     Wait-Readings
+    # the folder list is read by the person's set: a search never waits behind 4 slow background readings
+    foreach ($k in 1..4) { $null = Start-Reading { Start-Sleep -Milliseconds 1500 } @{} 'Complete-Test' }
+    $projJob = $null; $t = [Diagnostics.Stopwatch]::StartNew(); Start-ProjectScan
+    while ($projJob) { Start-Sleep -Milliseconds 20; Receive-Readings }
+    $listMs = $t.ElapsedMilliseconds
+    Add-Result 'Folder list not held up by background readings' ($listMs -lt 1000 -and $projIndex.Count -gt 0) "list read in $listMs ms while 4 background readings took 1,500 ms"
+    Wait-Readings
+    # a set of readers that cannot be set up: readings still work, one reader each
+    $broken = @{ Pool = [runspacefactory]::CreateRunspacePool(1, 1); Opening = $null }; $broken.Opening = $broken.Pool.BeginOpen($null, $null); $broken.Pool.Dispose()
+    $keep = $readers; $readers = $broken
+    $script:testOut = $null; $null = Start-Reading { 'still read' } @{} 'Complete-Test'; Wait-Readings
+    $readers = $keep
+    Add-Result 'Readers that cannot be set up: readings still work' ("$testOut" -eq 'still read' -and -not $broken.Pool) "result: $testOut"
     $script:testOut = $null
     $null = Start-Reading $readSettings @{ path = (Get-TmpPath 'nowhere/RD_Browser.ini') } 'Complete-Test'; Wait-Readings
     Add-Result 'Settings reader gives the reason when it cannot read' ($testOut.Count -eq 1 -and $testOut[0] -is [string] -and $testOut[0] -notlike '*Exception calling*') "$testOut"

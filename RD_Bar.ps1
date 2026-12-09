@@ -881,15 +881,15 @@ function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -
 # of sight, and the window collects each result when it is ready (checked every 100 ms). Each reading names the function
 # that receives its result, e.g. Start-Reading $readFiles @{ path = $folder } 'Complete-FolderFiles' -Now.
 # A reader does not see this script's functions or variables: what it runs ($readFiles ...) uses only what it is given.
-# Two sets of 4, so that what the person just asked for never waits behind readings started on their own (settings,
-# folder list, recent folders), even when some of those hang on a share that does not answer.
+# Two sets of 4, so that what the person waits for (a folder's files, the folder list) never waits behind readings that
+# can wait (settings, recent folders' squares), even when some of those hang on a share that does not answer.
 function New-Readers([int]$max) {   # a set of readers, made ready out of sight (start-up does not wait for it)
     $pool = [runspacefactory]::CreateRunspacePool(1, $max)
     $pool.CleanupInterval = [TimeSpan]::FromMinutes(2)   # readers left idle are let go after 2 minutes (memory)
     @{ Pool = $pool; Opening = $pool.BeginOpen($null, $null) }
 }
-$readers    = New-Readers 4   # readings started on their own: settings, folder list, recent folders
-$nowReaders = New-Readers 4   # what the person just asked for: a folder's files
+$readers    = New-Readers 4   # readings that can wait: settings, recent folders' squares
+$nowReaders = New-Readers 4   # what the person waits for: a folder's files, the folder list
 $readings = New-Object Collections.ArrayList   # readings whose result has not been collected yet
 $readingTimer = New-Object Windows.Threading.DispatcherTimer
 $readingTimer.Interval = [TimeSpan]::FromMilliseconds(100)
@@ -898,11 +898,13 @@ $readingTimer.Add_Tick({ Receive-Readings })
 function Start-Reading([scriptblock]$work, [hashtable]$params, [string]$done, $tag, [int]$wait = 0, [switch]$Now) {
     # $done receives the reading (its .Tag, .Failed) and the result. $wait: milliseconds the window may wait for a quick
     # result, to draw it in one go; if it came in time, it has already been given to $done (.Collected is set).
-    # -Now: something the person just asked for, read by the second set of readers.
+    # -Now: something the person waits for, read by the second set of readers.
     $set = if ($Now) { $nowReaders } else { $readers }
-    if ($set.Opening) { $set.Pool.EndOpen($set.Opening); $set.Opening = $null }   # first use: make sure the set is ready
+    if ($set.Opening) { try { $set.Pool.EndOpen($set.Opening) } catch { }; $set.Opening = $null }   # first use: make sure the set is ready
+    if ($set.Pool -and "$($set.Pool.RunspacePoolStateInfo.State)" -ne 'Opened') { $set.Pool = $null }   # could not be set up, or broken:
+                                                                                                         # one fresh reader per reading, as before
     $ps = [powershell]::Create()
-    $ps.RunspacePool = $set.Pool
+    if ($set.Pool) { $ps.RunspacePool = $set.Pool }
     [void]$ps.AddScript($work, $true).AddParameters($params)   # $true: nothing is left behind in the reader for the next reading
     $job = @{ PS = $ps; Handle = $ps.BeginInvoke(); Done = $done; Tag = $tag; Failed = $false; Collected = $false }
     if ($wait -and $job.Handle.AsyncWaitHandle.WaitOne($wait)) { Complete-Reading $job; return $job }
@@ -1593,7 +1595,7 @@ $readFolderList = {
 
 function Start-ProjectScan {   # reads the list again, out of sight (not twice at once)
     if (-not $scanSpec.Count -or $projJob) { return }
-    $script:projJob = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec } 'Complete-ProjectScan' $scanKey
+    $script:projJob = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec } 'Complete-ProjectScan' $scanKey -Now   # a search may be waiting
 }
 
 function Complete-ProjectScan($job, $found) {   # the list has been read
@@ -1932,8 +1934,8 @@ $miOpen = Add-MenuItem 'Ouvrir RD Browser' { Show-Bar }
 $miOpen.Font = New-Object Drawing.Font($miOpen.Font, 'Bold')
 $null = Add-MenuItem "Ouvrir l'emplacement des dossiers RD" {
     Update-Config   # settings over a minute old: read again out of sight, for next time
-    # Explorer opens the folder and waits for the NAS itself, so the bar never waits
-    try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$root`"" -EA Stop } catch { $tray.ShowBalloonTip(4000, 'RD Browser', "Impossible d'accéder à $root", 'Warning') }
+    # Explorer opens the folder and waits for the NAS itself, so the bar never waits; if it cannot be reached, Windows says so
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$root`""
 }
 $null = Add-MenuItem 'Ouvrir les fichiers de RD Browser (réglages)' { Open-AppFiles }
 $null = Add-MenuItem 'Nouveautés' { Show-News }
