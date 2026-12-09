@@ -885,6 +885,7 @@ function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -
 # folder list, recent folders), even when some of those hang on a share that does not answer.
 function New-Readers([int]$max) {   # a set of readers, made ready out of sight (start-up does not wait for it)
     $pool = [runspacefactory]::CreateRunspacePool(1, $max)
+    $pool.CleanupInterval = [TimeSpan]::FromMinutes(2)   # readers left idle are let go after 2 minutes (memory)
     @{ Pool = $pool; Opening = $pool.BeginOpen($null, $null) }
 }
 $readers    = New-Readers 4   # readings started on their own: settings, folder list, recent folders
@@ -1637,12 +1638,15 @@ function Complete-Config($job, $out) {   # the shared settings have been read in
     Sync-Config $(if ($out.Count -eq 1 -and $out[0] -is [byte[]]) { , [byte[]]$out[0] } elseif ($out.Count) { "$($out[0])" } else { 'lecture impossible' })
 }
 
+function Get-ButtonsText { (@($buttons) | ForEach-Object { "$($_.Label)|$($_.Type)|$($_.Pattern)|$(@($_.Extensions) -join ' ')|$($_.Shortcut)" }) -join ';' }
+
 function Sync-Config($read) {   # $read: as $readSettings gives it. Applied only if the file, or why it cannot be read, changed
     $key = if ($read -is [byte[]]) { [Convert]::ToBase64String($read) } else { "$read" }
     if ($key -eq $configRead) { $script:configStamp = Get-Date; return }   # the usual case: nothing changed
-    $before = $hotkey
+    $before = $hotkey; $oldButtons = @($buttons); $oldButtonsText = Get-ButtonsText; $oldScanKey = $scanKey
     Use-Config $read
-    $recentMinis.Clear()   # the buttons may have changed: the squares are found again
+    $buttonsChanged = (Get-ButtonsText) -ne $oldButtonsText
+    if ($buttonsChanged) { $recentMinis.Clear() }   # squares name buttons by number: they are found again
     Update-ProjectIndex    # a changed search location: its list is read again
     Build-Links
     if ($hotkey -ne $before -and -not $S.Capture) {   # a new default shortcut in the settings: listened to now, not at the next start
@@ -1651,11 +1655,16 @@ function Sync-Config($read) {   # $read: as $readSettings gives it. Applied only
         else { $script:hotkey = $before }   # taken by another program: the current one keeps working
     }
     if (-not $S.Visible) { return }
-    Start-RecentScan
-    # what is on screen, with the new settings, without losing the person's place
-    if ($S.Mode -in 'folder', 'chooseFile', 'protocol' -and $S.Folder) { Select-Folder $S.Folder }   # same item (Échap still goes back)
-    elseif ($S.Mode -eq 'chooseFolder') { Render }                                                  # same list, same line
-    else { Update-FromInput }                                                                       # nothing chosen yet: search again
+    if ($buttonsChanged) { Start-RecentScan }
+    # what is on screen, with the new settings, without losing the person's place (highlighted line, open list, key pressed)
+    if ($scanKey -ne $oldScanKey -and $S.Mode -in 'none', 'chooseFolder') { Update-FromInput }   # found in the former locations: search again
+    elseif ($buttonsChanged -and $S.Mode -in 'folder', 'chooseFile' -and $S.Folder) {   # the shortcut column follows the new buttons
+        $label = if ($null -ne $S.PendingButton) { $oldButtons[$S.PendingButton].Label }   # a key pressed while the files are read
+        Select-Folder $S.Folder   # the same folder (Échap still goes back to its list)
+        $i = if ($label) { @(for ($k = 0; $k -lt $buttons.Count; $k++) { if ($buttons[$k].Label -eq $label) { $k } })[0] }
+        if ($null -ne $i) { if ($S.FilesLoading) { $S.PendingButton = $i } elseif ($S.Mode -eq 'folder') { Invoke-Button $i } }   # still done
+    }
+    else { Render }   # same view; messages, links and shortcut column follow the new settings
     if ($S.Capture) { Start-Capture }   # recording a new shortcut: its prompt stays
 }
 
@@ -1862,7 +1871,15 @@ $window.Add_PreviewKeyDown({
     if ($mods -eq 'Control' -and $S.Mode -eq 'recent' -and $S.Sel -ge 0) {   # highlighted recent item: Ctrl+letter = its square
         $m = @(Get-RecentMinis $S.Sel @($S.Recents)[$S.Sel] $true) | Where-Object { $_.Letter -eq $letter } | Select-Object -First 1
         if ($m) { return Invoke-RecentMini $S.Sel $m.Act }
-        $known = if (@($S.Recents)[$S.Sel].Kind -eq 'protocol') { 'P', 'W' }
+        $r = @($S.Recents)[$S.Sel]
+        # its files not known yet (being read, or the list not ready): show the item and let the key act once they are
+        if ($r.Kind -eq 'protocol' -and -not $projIndex -and $letter -in 'P', 'W') { return Invoke-RecentMini $S.Sel $(if ($letter -eq 'P') { 'pdf' } else { 'word' }) }
+        if ($r.Kind -ne 'protocol' -and -not $recentMinis.ContainsKey($r.Key)) {
+            for ($i = 0; $i -lt $buttons.Count; $i++) {
+                if ($buttons[$i].Type -in 'folder', 'file' -and (Get-ButtonLetter $i) -eq $letter) { return Invoke-RecentMini $S.Sel $i }
+            }
+        }
+        $known = if ($r.Kind -eq 'protocol') { 'P', 'W' }
                  else { for ($i = 0; $i -lt $buttons.Count; $i++) { if ($buttons[$i].Type -in 'folder', 'file') { Get-ButtonLetter $i } } }
         if (@($known) -contains $letter) { return Show-Nothing }   # a shortcut with nothing to open here: blink, as elsewhere
         # any other key goes on as usual (Ctrl+V still pastes)
@@ -1914,8 +1931,9 @@ function Add-MenuItem($text, $action) { $item = $menu.Items.Add($text); $item.Ad
 $miOpen = Add-MenuItem 'Ouvrir RD Browser' { Show-Bar }
 $miOpen.Font = New-Object Drawing.Font($miOpen.Font, 'Bold')
 $null = Add-MenuItem "Ouvrir l'emplacement des dossiers RD" {
-    Sync-Config (& $readSettings (Join-Path $SourceDir $settingsName))   # the location as set now (opening it asks the NAS anyway)
-    try { Start-Process -FilePath $root -EA Stop } catch { $tray.ShowBalloonTip(4000, 'RD Browser', "Impossible d'accéder à $root", 'Warning') }
+    Update-Config   # settings over a minute old: read again out of sight, for next time
+    # Explorer opens the folder and waits for the NAS itself, so the bar never waits
+    try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$root`"" -EA Stop } catch { $tray.ShowBalloonTip(4000, 'RD Browser', "Impossible d'accéder à $root", 'Warning') }
 }
 $null = Add-MenuItem 'Ouvrir les fichiers de RD Browser (réglages)' { Open-AppFiles }
 $null = Add-MenuItem 'Nouveautés' { Show-News }

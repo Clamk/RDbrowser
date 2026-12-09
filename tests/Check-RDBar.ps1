@@ -29,7 +29,7 @@ Add-Result 'Window layouts are well-formed' ($xamls.Count -ge 3 -and -not $bad.C
 $functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Config', 'Get-Query', 'Find-NumberedFolder', 'Find-Files',
              'Get-FileType', 'Get-FileIcon', 'Get-FolderFiles', 'Start-Reading', 'Complete-Reading', 'Receive-Readings', 'Start-ProjectScan',
              'Complete-ProjectScan', 'Find-Projects', 'Get-Plain', 'Find-ByWords', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
-             'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons'
+             'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons', 'Get-ButtonsText'
 $variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'cardTints', 'recentMinis'
 $missing = New-Object Collections.ArrayList; [void]$missing.AddRange($functions); [void]$missing.AddRange(@($variables | ForEach-Object { "`$$_" }))
 foreach ($st in $ast.EndBlock.Statements) {
@@ -41,9 +41,9 @@ Add-Result 'All checked parts found in RD_Bar.ps1' (-not $missing.Count) $(if ($
 if ($missing.Count) { Show-Results; exit 1 }
 
 # what the bar has around these parts, replaced by quiet stand-ins
-function Render { }
+function Render { $script:rendered = $true }
 function Update-FromInput { $script:searchedAgain = $true }
-function Select-Folder($folder) { $script:shownAgain = $folder.Name }
+function Select-Folder($folder) { $script:shownAgain = $folder.Name; $S.PendingButton = $null; $S.FilesLoading = $true }   # as when its files take a while
 function Start-Capture { $script:promptAgain = $true }
 function Save-AppIco { $script:iconDrawn = $true }
 function Build-Links { }
@@ -109,13 +109,22 @@ try {
     $configStamp = [datetime]::MinValue
     Update-Config; Wait-Readings
     Add-Result 'Settings changed: applied, new shortcut listened to' ($buttons[5].Label -eq 'Protocole' -and $hotkey -eq 'Ctrl+Alt+R' -and $registered -eq 'Ctrl+Alt+R') "6th button: $($buttons[5].Label); shortcut: $hotkey (registered: $registered)"
-    # ... and while a folder is open (and a new shortcut is being recorded): the same folder again, the prompt kept
-    $S.Visible = $true; $S.Mode = 'folder'; $S.Folder = [pscustomobject]@{ Name = 'RD042 Essai stabilité' }; $S.Capture = $true
-    $searchedAgain = $false; $shownAgain = $null; $promptAgain = $false
-    Sync-Config (& $readSettings $iniPath)   # the changed file, back to as it was before
+    # changed settings arriving while the bar is open: the person keeps their place
+    function Test-Change($edit, $state) {   # writes the settings file changed by $edit, applies it with the bar in $state; says what happened
+        [IO.File]::WriteAllText($iniPath, (& $edit ([Text.Encoding]::UTF8.GetString($iniBytes))))
+        foreach ($k in $state.Keys) { $S[$k] = $state[$k] }
+        $script:rendered = $false; $script:searchedAgain = $false; $script:shownAgain = $null; $script:promptAgain = $false
+        Sync-Config (& $readSettings $iniPath); Wait-Readings
+    }
+    Test-Change { param($t) $t -replace 'Hotkey = Ctrl\+Alt\+F', 'Hotkey = Ctrl+Alt+T' } @{ Visible = $true; Mode = 'recent'; Sel = 2; Capture = $false }
+    Add-Result 'Settings changed, recent list open: highlighted line kept' ($rendered -and -not $searchedAgain -and $S.Sel -eq 2) "highlighted line: $($S.Sel + 1); searched again: $searchedAgain"
+    Test-Change { param($t) $t -replace '(?m)^Bouton 5 .*$', 'Protocole = file | Pattern=protocole | Shortcut=P' } `
+        @{ Mode = 'folder'; Folder = [pscustomobject]@{ Name = 'RD042 Essai stabilité' }; PendingButton = 1; FilesLoading = $true; Capture = $true }
+    Add-Result 'Buttons changed, folder open: same folder, pressed key kept, prompt kept' ($shownAgain -eq 'RD042 Essai stabilité' -and $S.PendingButton -eq 1 -and $promptAgain -and -not $searchedAgain) `
+        "shown again: $shownAgain; Ctrl+M still waiting: $($S.PendingButton -eq 1); prompt kept: $promptAgain"
+    Test-Change { param($t) $t -replace '(?m)^Clients\s*=.*$', 'Clients =' } @{ Mode = 'none'; Capture = $false; PendingButton = $null }
+    Add-Result 'Search locations changed after "introuvable": searched again' ($searchedAgain) "searched again: $searchedAgain"
     [IO.File]::WriteAllBytes($iniPath, $iniBytes)
-    Sync-Config (& $readSettings $iniPath)
-    Add-Result 'Settings changed while a folder is open: same folder, prompt kept' ($shownAgain -eq 'RD042 Essai stabilité' -and -not $searchedAgain -and $promptAgain) "shown again: $shownAgain; searched again: $searchedAgain; prompt kept: $promptAgain"
     $S.Visible = $false; $S.Mode = 'empty'; $S.Folder = $null; $S.Capture = $false
     Read-Config
 
