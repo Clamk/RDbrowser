@@ -409,8 +409,9 @@ function Find-NumberedFolder($loc, $number) {   # PR12 finds PR012, PR12, PR-012
 
 function Find-Files($files, $btn) {   # among the folder's files, those a button looks for (newest first)
     $ext = if ($btn.Extensions) { @($btn.Extensions) } else { '.xlsx', '.xlsm', '.xls' }
-    $pattern = [regex]::Escape(("$($btn.Pattern)" -replace '[\s_-]'))   # spaces, _ and - are ignored on both sides
-    $files | Where-Object { $ext -contains $_.Extension -and ($_.BaseName -replace '[\s_-]') -match $pattern } | Sort-Object LastWriteTime -Descending
+    $pattern = [regex]::new([regex]::Escape(("$($btn.Pattern)" -replace '[\s_-]')), 'IgnoreCase')   # spaces, _ and - are ignored on both sides
+    $hits = foreach ($f in $files) { if ($ext -contains $f.Extension -and $pattern.IsMatch(($f.BaseName -replace '[\s_-]'))) { $f } }   # a plain loop: fast
+    $hits | Sort-Object LastWriteTime -Descending
 }
 
 # Files in the root of a folder, ordered by type (Excel, Word, PDF, PowerPoint, images, others), newest first within a type.
@@ -422,17 +423,18 @@ $fileTypes = @(
     @{ Icon = 'slides'; Ext = '.pptx', '.pptm', '.ppt' }
     @{ Icon = 'image'; Ext = '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.gif' }
 )
+$typeOf = & { $h = @{}; for ($t = 0; $t -lt $fileTypes.Count; $t++) { foreach ($e in $fileTypes[$t].Ext) { $h[$e] = $t } }; $h }   # extension -> its position
 function Get-FileType($file) {   # position of the file's type in $fileTypes (others last)
-    for ($t = 0; $t -lt $fileTypes.Count; $t++) { if ($fileTypes[$t].Ext -contains $file.Extension) { return $t } }
-    $fileTypes.Count
+    $t = $typeOf["$($file.Extension)"]
+    if ($null -eq $t) { $fileTypes.Count } else { $t }
 }
 function Get-FileIcon($ext) {   # icon name for a file extension
     $t = Get-FileType ([pscustomobject]@{ Extension = $ext })
     if ($t -lt $fileTypes.Count) { $fileTypes[$t].Icon } else { 'file' }
 }
 function Get-FolderFiles($files) {   # the files worth showing, by type; attributes 6 = Hidden (2) + System (4): such files are left out
-    $files | Where-Object { $_.Name -notlike '~$*' -and ([int]$_.Attributes -band 6) -eq 0 } |
-        Sort-Object @{ Expression = { Get-FileType $_ } }, @{ Expression = 'LastWriteTime'; Descending = $true }
+    $keep = foreach ($f in $files) { if ($f.Name -notlike '~$*' -and ([int]$f.Attributes -band 6) -eq 0) { $f } }
+    $keep | Sort-Object @{ Expression = { $t = $typeOf["$($_.Extension)"]; if ($null -eq $t) { 99 } else { $t } } }, @{ Expression = 'LastWriteTime'; Descending = $true }   # as Get-FileType
 }
 
 # ---------------------------------------------------------------- global shortcut
@@ -1667,7 +1669,7 @@ function Sync-Config($read) {   # $read: as $readSettings gives it. Applied only
     if (-not $S.Visible) { return }
     if ($buttonsChanged) { Start-RecentScan }
     # what is on screen, with the new settings, without losing the person's place (highlighted line, open list, key pressed)
-    if ($scanKey -ne $oldScanKey -and $S.Mode -in 'none', 'chooseFolder', 'loading') { Update-FromInput }   # former locations: search again
+    if ($scanKey -ne $oldScanKey -and $S.Mode -in 'none', 'chooseFolder', 'loading', 'empty') { Update-FromInput }   # former locations: search again
     elseif ($buttonsChanged -and $S.Mode -in 'folder', 'chooseFile' -and $S.Folder) {   # the shortcut column follows the new buttons
         # carried over by the button's name (its number may have changed): a key pressed while the files are read, an open list of files
         $pressed = if ($null -ne $S.PendingButton) { $oldButtons[$S.PendingButton].Label }

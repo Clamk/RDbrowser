@@ -31,7 +31,7 @@ $functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Con
              'Complete-ProjectScan', 'Find-Projects', 'Get-Plain', 'Find-ByWords', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
              'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons', 'Get-ButtonsText',
              'Get-ButtonIndex', 'Open-AppFiles'
-$variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'cardTints', 'recentMinis'
+$variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'typeOf', 'cardTints', 'recentMinis'
 $missing = New-Object Collections.ArrayList; [void]$missing.AddRange($functions); [void]$missing.AddRange(@($variables | ForEach-Object { "`$$_" }))
 foreach ($st in $ast.EndBlock.Statements) {
     $name = if ($st -is [Management.Automation.Language.FunctionDefinitionAst]) { $st.Name }
@@ -142,8 +142,10 @@ try {
     Add-Result 'Search locations changed after "introuvable": searched again' ($searchedAgain) "searched again: $searchedAgain"
     $projJob = 'a list being read'   # it would search again when it arrives: here only the change itself may do it
     Test-Change { param($t) $t -replace '(?m)^Protocoles\s*=.*$', 'Protocoles =' } @{ Mode = 'loading' }
+    $loadingAgain = $searchedAgain
+    Test-Change { param($t) $t -replace '(?m)^RD\s*=.*$', 'RD = ../.. | Prefix=RD' } @{ Mode = 'empty' }   # e.g. typed while no location was set up
     $projJob = $null
-    Add-Result 'Search locations changed during "Chargement": searched again' ($searchedAgain) "searched again: $searchedAgain"
+    Add-Result 'Search locations changed during "Chargement" or the hint: searched again' ($loadingAgain -and $searchedAgain) "during Chargement: $loadingAgain; on the hint: $searchedAgain"
     # a list of files open (two Manip) when the buttons change: the list comes back, by the button's name; never a file not chosen
     $filesAtOnce = @{ 2 = @('v1', 'v2') }; $invoked = $null
     Test-Change { param($t) $t -replace '(?m)^Dossier\s*=.*$', "Dossier = folder | Shortcut=D`nProtocole = file | Pattern=protocole | Shortcut=P" } `
@@ -261,6 +263,10 @@ try {
     $loc = [pscustomobject]@{ Name = 'Big'; Prefix = 'RD' }
     $ms = Get-Ms { foreach ($k in 1..5) { Find-NumberedFolder $loc 2999 } }
     Add-Result 'Number search, per key typed' (($ms / 5) -lt 50) "$([math]::Round($ms / 5, 1)) ms per key (near the end of the list)"
+    foreach ($n in 1..200) { New-File ("wide/RD0042 file{0} {1}" -f $n, @('Manip.xlsx', 'Study plan.docx', 'data.csv', 'photo.png', 'Rapport final.pdf')[$n % 5]) }
+    $wide = @(([IO.DirectoryInfo](Get-TmpPath 'wide')).GetFiles())
+    $ms = Get-Ms { foreach ($k in 1..10) { $recentMinis.Clear(); $null = Complete-RecentScan @{ Tag = 'wide' } $wide } }
+    Add-Result 'Recent folder of 200 files: its squares, on the window' (($ms / 10) -lt 50) "$([math]::Round($ms / 10, 1)) ms per folder (up to 4 when the bar opens)"
     $ms = Get-Ms { foreach ($k in 1..5) { $null = Start-Reading $readFiles @{ path = $tmp } 'Complete-Test' } }
     Wait-Readings
     Add-Result 'Starting a background reading' (($ms / 5) -lt 50) "$([math]::Round($ms / 5, 1)) ms each on the window (readers reused)"
