@@ -29,7 +29,7 @@ Add-Result 'Window layouts are well-formed' ($xamls.Count -ge 3 -and -not $bad.C
 $functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Config', 'Get-Query', 'Find-NumberedFolder', 'Find-Files',
              'Get-FileType', 'Get-FileIcon', 'Get-FolderFiles', 'Start-Reading', 'Complete-Reading', 'Receive-Readings', 'Start-ProjectScan',
              'Complete-ProjectScan', 'Find-Projects', 'Get-Plain', 'Find-ByWords', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
-             'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex'
+             'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons'
 $variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'cardTints', 'recentMinis'
 $missing = New-Object Collections.ArrayList; [void]$missing.AddRange($functions); [void]$missing.AddRange(@($variables | ForEach-Object { "`$$_" }))
 foreach ($st in $ast.EndBlock.Statements) {
@@ -42,13 +42,16 @@ if ($missing.Count) { Show-Results; exit 1 }
 
 # what the bar has around these parts, replaced by quiet stand-ins
 function Render { }
-function Update-FromInput { }
+function Update-FromInput { $script:searchedAgain = $true }
+function Select-Folder($folder) { $script:shownAgain = $folder.Name }
+function Start-Capture { $script:promptAgain = $true }
+function Save-AppIco { $script:iconDrawn = $true }
 function Build-Links { }
 function Start-RecentScan { }
 function Update-HotkeyLabels { }
 function Register-Hotkey($text) { $script:registered = $text; [pscustomobject]@{ Keys = $text } | Add-Member ScriptMethod Dispose { } -PassThru }
 $S = @{ Visible = $false; Mode = 'empty'; Capture = $false }
-$readers = [runspacefactory]::CreateRunspacePool(1, 4); $readers.Open()
+$readers = New-Readers 4; $nowReaders = New-Readers 4
 $readings = New-Object Collections.ArrayList
 $readingTimer = [pscustomobject]@{}
 $readingTimer | Add-Member ScriptMethod Start { }; $readingTimer | Add-Member ScriptMethod Stop { }
@@ -106,7 +109,15 @@ try {
     $configStamp = [datetime]::MinValue
     Update-Config; Wait-Readings
     Add-Result 'Settings changed: applied, new shortcut listened to' ($buttons[5].Label -eq 'Protocole' -and $hotkey -eq 'Ctrl+Alt+R' -and $registered -eq 'Ctrl+Alt+R') "6th button: $($buttons[5].Label); shortcut: $hotkey (registered: $registered)"
-    [IO.File]::WriteAllBytes($iniPath, $iniBytes); Read-Config
+    # ... and while a folder is open (and a new shortcut is being recorded): the same folder again, the prompt kept
+    $S.Visible = $true; $S.Mode = 'folder'; $S.Folder = [pscustomobject]@{ Name = 'RD042 Essai stabilité' }; $S.Capture = $true
+    $searchedAgain = $false; $shownAgain = $null; $promptAgain = $false
+    Sync-Config (& $readSettings $iniPath)   # the changed file, back to as it was before
+    [IO.File]::WriteAllBytes($iniPath, $iniBytes)
+    Sync-Config (& $readSettings $iniPath)
+    Add-Result 'Settings changed while a folder is open: same folder, prompt kept' ($shownAgain -eq 'RD042 Essai stabilité' -and -not $searchedAgain -and $promptAgain) "shown again: $shownAgain; searched again: $searchedAgain; prompt kept: $promptAgain"
+    $S.Visible = $false; $S.Mode = 'empty'; $S.Folder = $null; $S.Capture = $false
+    Read-Config
 
     # ---------------------------------------------------------------- 3. background readers
     function Complete-Test($job, $out) { $script:testOut = $out }
@@ -116,6 +127,12 @@ try {
     Add-Result '... and its result arrives when ready' ("$testOut" -eq 'done') "result: $testOut"
     $quick = Start-Reading { 'fast' } @{} 'Complete-Test' $null 250
     Add-Result 'A quick reading is drawn in one go' ($quick.Collected -and "$testOut" -eq 'fast') "collected at once: $($quick.Collected)"
+    # the person's own reading does not wait behind 4 slow background ones (e.g. a share that does not answer)
+    foreach ($k in 1..4) { $null = Start-Reading { Start-Sleep -Milliseconds 1500 } @{} 'Complete-Test' }
+    $other = Start-Reading { 'files' } @{} 'Complete-Test' $null 250
+    $mine = Start-Reading { 'files' } @{} 'Complete-Test' $null 250 -Now
+    Add-Result 'A folder asked for does not wait behind background readings' ($mine.Collected -and -not $other.Collected) "with 4 slow background readings: own folder read at once: $($mine.Collected); a 5th background one waited: $(-not $other.Collected)"
+    Wait-Readings
     $script:testOut = $null
     $null = Start-Reading $readSettings @{ path = (Get-TmpPath 'nowhere/RD_Browser.ini') } 'Complete-Test'; Wait-Readings
     Add-Result 'Settings reader gives the reason when it cannot read' ($testOut.Count -eq 1 -and $testOut[0] -is [string] -and $testOut[0] -notlike '*Exception calling*') "$testOut"
@@ -125,6 +142,11 @@ try {
     $sorted = (@($projIndex | ForEach-Object Name) -join '|') -eq (@($projIndex | ForEach-Object Name | Sort-Object) -join '|')
     $plainOk = @($projIndex | Where-Object { $_.Plain -ne (Get-Plain $_.Name) }).Count -eq 0
     Add-Result 'Folder list arrives sorted, plain names ready' ($projIndex.Count -eq 12 -and $sorted -and $plainOk -and $projDocs.Count -eq 3) "$($projIndex.Count) items ($($projDocs.Count) protocols); sorted: $sorted; plain names: $plainOk"
+    $projJob = $null
+    Complete-ProjectScan @{ Tag = 'the former locations'; Failed = $false } @([pscustomobject]@{ Name = 'OLD' })
+    $dropped = -not @($projIndex | Where-Object Name -eq 'OLD').Count -and $projJob
+    Wait-Readings
+    Add-Result 'A list of former locations is dropped and read again' ($dropped -and $projIndex.Count -eq 12) "dropped and read again: $([bool]$dropped); list now: $($projIndex.Count) items"
     Add-Result 'Plain names drop accents' ((Get-Plain 'Stabilité ÉLISA') -eq 'stabilite elisa') (Get-Plain 'Stabilité ÉLISA')
 
     $projStamp = Get-Date   # the list is fresh: a search never starts a new reading here
@@ -161,11 +183,17 @@ try {
     $letters = (@(for ($i = 0; $i -lt $buttons.Count; $i++) { Get-ButtonLetter $i }) -join ' ')
     Add-Result 'Button letters (cards, squares and Ctrl keys share them)' ($letters -eq 'D M S R 5 6') $letters
 
+    # ---------------------------------------------------------------- icon file: drawn when missing or damaged, not otherwise
+    $icoFile = Get-TmpPath 'pc/RD_Browser_petrole.ico'
+    $iconDrawn = $false; [IO.File]::WriteAllBytes($icoFile, [byte[]]::new(0)); Update-ShortcutIcons; $damaged = $iconDrawn
+    $iconDrawn = $false; [IO.File]::WriteAllBytes($icoFile, [byte[]]::new(20000)); Update-ShortcutIcons; $kept = -not $iconDrawn
+    Add-Result 'Icon file: redrawn if damaged, kept if fine' ($damaged -and $kept) "empty file redrawn: $damaged; good file kept: $kept"
+
     # ---------------------------------------------------------------- 6. speed, with a long list ($Names folders)
     foreach ($n in 1..$Names) { New-Dir ("big/RD{0:D4} {1}" -f $n, @('Essai stabilité', 'ELISA IL-6', 'Western blot', 'Lyse cellulaire')[$n % 4]) }
     $scanSpec = @("num|1|Big|RD|$(Get-TmpPath 'big')"); $scanKey = $scanSpec[0]
     $t = [Diagnostics.Stopwatch]::StartNew()
-    $big = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec } 'Complete-Test'
+    $big = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec } 'Complete-Test' $scanKey
     [void]$big.Handle.AsyncWaitHandle.WaitOne()
     $outOfSight = [math]::Round($t.Elapsed.TotalMilliseconds)
     $readings.Remove($big); $out = @($big.PS.EndInvoke($big.Handle)); $big.PS.Dispose()
@@ -177,12 +205,13 @@ try {
     $loc = [pscustomobject]@{ Name = 'Big'; Prefix = 'RD' }
     $ms = Get-Ms { foreach ($k in 1..5) { Find-NumberedFolder $loc 2999 } }
     Add-Result 'Number search, per key typed' (($ms / 5) -lt 50) "$([math]::Round($ms / 5, 1)) ms per key (near the end of the list)"
-    $ms = Get-Ms { foreach ($k in 1..5) { $null = Start-Reading $readFiles @{ path = $tmp } 'Complete-Test' } ; Wait-Readings }
-    Add-Result 'Starting a background reading' (($ms / 5) -lt 50) "$([math]::Round($ms / 5, 1)) ms each, collected included (readers reused)"
+    $ms = Get-Ms { foreach ($k in 1..5) { $null = Start-Reading $readFiles @{ path = $tmp } 'Complete-Test' } }
+    Wait-Readings
+    Add-Result 'Starting a background reading' (($ms / 5) -lt 50) "$([math]::Round($ms / 5, 1)) ms each on the window (readers reused)"
 }
 catch { Add-Result 'Check script ran to the end' $false "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
 finally {
-    $readers.Dispose()
+    $readers.Pool.Dispose(); $nowReaders.Pool.Dispose()
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 

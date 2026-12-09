@@ -25,7 +25,7 @@
 #   global shortcut ........... the key that opens the bar from anywhere
 #   window .................... the window's layout (XAML)
 #   colours ................... light/dark mode and colour schemes
-#   background readers ........ reading the NAS out of sight (4 readers, set up once and reused)
+#   background readers ........ reading the NAS out of sight (2 sets of 4 readers, set up once and reused)
 #   state and rendering ....... the bar's situation ($S.Mode) and drawing it
 #   cards ..................... the shortcut column (one card design, shared with recent items)
 #   "Récemment ouverts" ....... the last items opened on this PC
@@ -124,12 +124,14 @@ function Save-AppIco {   # the icon file for the Start menu and start-up shortcu
     foreach ($png in $pngs) { $w.Write([byte[]]$png) }
     $w.Flush()
     $null = New-Item -ItemType Directory -Force $appDir
-    [IO.File]::WriteAllBytes($icoFile, $ms.ToArray())
+    [IO.File]::WriteAllBytes("$icoFile.tmp", $ms.ToArray())   # written aside, then put in place: never left half-written
+    Move-Item -LiteralPath "$icoFile.tmp" $icoFile -Force
 }
 
 function Update-ShortcutIcons {   # also brings PCs installed before the kidney icon up to date
     try {
-        if (-not (Test-Path -LiteralPath $icoFile)) { Save-AppIco }   # drawn once; a new design gets a new file name ($icoFile)
+        $ico = Get-Item -LiteralPath $icoFile -EA 0
+        if (-not $ico -or $ico.Length -lt 1024) { Save-AppIco }   # drawn once (or again if damaged); a new design gets a new file name ($icoFile)
         if (-not (Test-Path -LiteralPath $icoFile)) { return }   # no kidney file: shortcuts keep the icon they have
         $shell = New-Object -ComObject WScript.Shell
         foreach ($path in $shortcuts) {
@@ -875,22 +877,31 @@ function Show-Picker([bool]$open) {
 function Save-Pref($file, $value) { try { $null = New-Item -ItemType Directory -Force $appDir; Set-Content -LiteralPath $file $value -Encoding ASCII } catch { } }
 
 # ---------------------------------------------------------------- background readers
-# Reading the NAS can take seconds, so the window never does it after start-up: up to 4 readers, set up once and reused,
-# read out of sight, and the window collects each result when it is ready (checked every 100 ms). Each reading names the
-# function that receives its result, e.g. Start-Reading $readFiles @{ path = $folder } 'Complete-FolderFiles'.
+# Reading the NAS can take seconds, so the window never does it after start-up: readers, set up once and reused, read out
+# of sight, and the window collects each result when it is ready (checked every 100 ms). Each reading names the function
+# that receives its result, e.g. Start-Reading $readFiles @{ path = $folder } 'Complete-FolderFiles' -Now.
 # A reader does not see this script's functions or variables: what it runs ($readFiles ...) uses only what it is given.
-$readers = [runspacefactory]::CreateRunspacePool(1, 4)   # 4: one slow folder does not hold up the others
-$readers.Open()
+# Two sets of 4, so that what the person just asked for never waits behind readings started on their own (settings,
+# folder list, recent folders), even when some of those hang on a share that does not answer.
+function New-Readers([int]$max) {   # a set of readers, made ready out of sight (start-up does not wait for it)
+    $pool = [runspacefactory]::CreateRunspacePool(1, $max)
+    @{ Pool = $pool; Opening = $pool.BeginOpen($null, $null) }
+}
+$readers    = New-Readers 4   # readings started on their own: settings, folder list, recent folders
+$nowReaders = New-Readers 4   # what the person just asked for: a folder's files
 $readings = New-Object Collections.ArrayList   # readings whose result has not been collected yet
 $readingTimer = New-Object Windows.Threading.DispatcherTimer
 $readingTimer.Interval = [TimeSpan]::FromMilliseconds(100)
 $readingTimer.Add_Tick({ Receive-Readings })
 
-function Start-Reading([scriptblock]$work, [hashtable]$params, [string]$done, $tag, [int]$wait = 0) {
+function Start-Reading([scriptblock]$work, [hashtable]$params, [string]$done, $tag, [int]$wait = 0, [switch]$Now) {
     # $done receives the reading (its .Tag, .Failed) and the result. $wait: milliseconds the window may wait for a quick
     # result, to draw it in one go; if it came in time, it has already been given to $done (.Collected is set).
+    # -Now: something the person just asked for, read by the second set of readers.
+    $set = if ($Now) { $nowReaders } else { $readers }
+    if ($set.Opening) { $set.Pool.EndOpen($set.Opening); $set.Opening = $null }   # first use: make sure the set is ready
     $ps = [powershell]::Create()
-    $ps.RunspacePool = $readers
+    $ps.RunspacePool = $set.Pool
     [void]$ps.AddScript($work, $true).AddParameters($params)   # $true: nothing is left behind in the reader for the next reading
     $job = @{ PS = $ps; Handle = $ps.BeginInvoke(); Done = $done; Tag = $tag; Failed = $false; Collected = $false }
     if ($wait -and $job.Handle.AsyncWaitHandle.WaitOne($wait)) { Complete-Reading $job; return $job }
@@ -1285,7 +1296,7 @@ function Select-Folder($folder) {   # shows one folder or protocol; a folder's f
     }
     $S.Mode = 'folder'
     if ($act -is [int]) { $S.PendingButton = $act }   # done as soon as the folder's files are known (Complete-FolderFiles)
-    $job = Start-Reading $readFiles @{ path = [string]$folder.FullName } 'Complete-FolderFiles' $S.Shown 250
+    $job = Start-Reading $readFiles @{ path = [string]$folder.FullName } 'Complete-FolderFiles' $S.Shown 250 -Now
     if ($job.Collected) { return }   # the usual case: read at once, drawn in one go
     $S.FilesLoading = $true   # a slow folder: draw the header and the Dossier card now, the files when they arrive
     Render
@@ -1586,6 +1597,7 @@ function Start-ProjectScan {   # reads the list again, out of sight (not twice a
 
 function Complete-ProjectScan($job, $found) {   # the list has been read
     $script:projJob = $null
+    if ($job.Tag -ne $scanKey) { return Start-ProjectScan }   # the search locations changed meanwhile: read the new ones instead
     $script:projFail = $job.Failed -and -not $found.Count   # location unreachable
     $script:projIndex = $found
     $script:projDocs = @(foreach ($p in $found) { if ($p.Docs) { $p } })   # protocols, kept apart: searched by number, and for recent squares
@@ -1620,10 +1632,13 @@ function Update-Config {   # on opening the bar: the shared settings again if ov
     $script:configJob = Start-Reading $readSettings @{ path = (Join-Path $SourceDir $settingsName) } 'Complete-Config'
 }
 
-function Complete-Config($job, $out) {   # the shared settings have been read: applied only if the file, or why it cannot be read, changed
+function Complete-Config($job, $out) {   # the shared settings have been read in the background
     $script:configJob = $null
-    $read = if ($out.Count -eq 1 -and $out[0] -is [byte[]]) { , [byte[]]$out[0] } elseif ($out.Count) { "$($out[0])" } else { 'lecture impossible' }
-    $key = if ($read -is [byte[]]) { [Convert]::ToBase64String($read) } else { $read }
+    Sync-Config $(if ($out.Count -eq 1 -and $out[0] -is [byte[]]) { , [byte[]]$out[0] } elseif ($out.Count) { "$($out[0])" } else { 'lecture impossible' })
+}
+
+function Sync-Config($read) {   # $read: as $readSettings gives it. Applied only if the file, or why it cannot be read, changed
+    $key = if ($read -is [byte[]]) { [Convert]::ToBase64String($read) } else { "$read" }
     if ($key -eq $configRead) { $script:configStamp = Get-Date; return }   # the usual case: nothing changed
     $before = $hotkey
     Use-Config $read
@@ -1635,7 +1650,13 @@ function Complete-Config($job, $out) {   # the shared settings have been read: a
         if ($h) { if ($hk) { $hk.Dispose() }; $script:hk = $h; Update-HotkeyLabels }
         else { $script:hotkey = $before }   # taken by another program: the current one keeps working
     }
-    if ($S.Visible) { Start-RecentScan; Update-FromInput }   # what is on screen, with the new settings
+    if (-not $S.Visible) { return }
+    Start-RecentScan
+    # what is on screen, with the new settings, without losing the person's place
+    if ($S.Mode -in 'folder', 'chooseFile', 'protocol' -and $S.Folder) { Select-Folder $S.Folder }   # same item (Échap still goes back)
+    elseif ($S.Mode -eq 'chooseFolder') { Render }                                                  # same list, same line
+    else { Update-FromInput }                                                                       # nothing chosen yet: search again
+    if ($S.Capture) { Start-Capture }   # recording a new shortcut: its prompt stays
 }
 
 function Hide-Bar {
@@ -1893,6 +1914,7 @@ function Add-MenuItem($text, $action) { $item = $menu.Items.Add($text); $item.Ad
 $miOpen = Add-MenuItem 'Ouvrir RD Browser' { Show-Bar }
 $miOpen.Font = New-Object Drawing.Font($miOpen.Font, 'Bold')
 $null = Add-MenuItem "Ouvrir l'emplacement des dossiers RD" {
+    Sync-Config (& $readSettings (Join-Path $SourceDir $settingsName))   # the location as set now (opening it asks the NAS anyway)
     try { Start-Process -FilePath $root -EA Stop } catch { $tray.ShowBalloonTip(4000, 'RD Browser', "Impossible d'accéder à $root", 'Warning') }
 }
 $null = Add-MenuItem 'Ouvrir les fichiers de RD Browser (réglages)' { Open-AppFiles }

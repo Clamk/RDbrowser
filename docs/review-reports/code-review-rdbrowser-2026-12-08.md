@@ -169,6 +169,21 @@ Measured on 2026-12-09 in the review environment (PowerShell 7). The previous ve
 
 `tests/Check-RDBar.ps1`: 37 checks, 36 PASS and 1 SKIP (the "ANSI" settings check only runs in Windows PowerShell 5.1). Not tested here: the window itself (layout, clicks, keys) and Windows PowerShell 5.1, which need one Windows PC.
 
+## Follow-up review of the branch (2026-12-09)
+
+A second, line-by-line review of the whole branch (recent squares and the changes above) found 8 more points, all **fixed** the same day. `tests/Check-RDBar.ps1` now has 41 checks (40 PASS, 1 SKIP outside Windows PowerShell 5.1).
+
+| # | Point | Fix | Checked by |
+|---|---|---|---|
+| A | Only 4 readers: at opening, the settings, folder list and 4 recent folders filled them, so the folder the person typed could wait (up to a minute behind a share that does not answer) | A second set of 4 readers for what the person asks for (a folder's files) | "A folder asked for does not wait behind background readings" |
+| B | After a change of search locations, a scan of the former locations could be kept until the next opening | A list read for former locations is dropped and read again | "A list of former locations is dropped and read again" |
+| C | Changed settings arriving while the bar is open reset the view (an opened folder became the list again; the shortcut prompt was replaced) | The same folder is shown again, a list keeps its line, the prompt stays | "Settings changed while a folder is open" |
+| D | A damaged icon file was never redrawn | Written aside then put in place; redrawn if under 1 KB | "Icon file: redrawn if damaged, kept if fine" |
+| E | The readers were set up before the tray icon appeared | Set up out of sight; the first reading waits for them if needed | code reading (start-up on Windows) |
+| F | The tray's "Ouvrir l'emplacement" could use out-of-date settings | Reads the settings again first (opening the folder asks the NAS anyway) | code reading |
+| G | README said a settings change applies "within a minute" | Says when it really applies | n/a |
+| H | One timing of the check script mostly measured its own waiting | Times only the start of the readings | n/a |
+
 ## What's Working Well
 - **Slow work is already kept away from typing:** the "never ask the NAS while typing" rule from the last review holds everywhere.
 - **One clear "mode" for the bar** (`$S.Mode`) drives both the screen and the keys, which made this review fast to follow.

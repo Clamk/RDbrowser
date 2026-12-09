@@ -31,7 +31,7 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 
 ## Settings (`RD_Browser.ini`)
 
-A text file, edited in Notepad. The bar reads it again when it opens, at most once a minute and out of sight, so a slow NAS never delays it; a change is applied within a minute, the default shortcut included. Each line is `Name = value`, followed by optional `| Option=value` parts:
+A text file, edited in Notepad. The bar reads it again when it opens, at most once a minute and out of sight, so a slow NAS never delays it. A change is applied the next time the bar is opened, once a minute has passed since its last read (the default shortcut included). Each line is `Name = value`, followed by optional `| Option=value` parts:
 
 ```ini
 [QuickLinks]
