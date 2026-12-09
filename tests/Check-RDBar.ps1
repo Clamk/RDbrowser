@@ -150,7 +150,7 @@ try {
     Add-Result 'Folder list not held up by background readings' ($listMs -lt 1000 -and $projIndex.Count -gt 0) "list read in $listMs ms while 4 background readings took 1,500 ms"
     Wait-Readings
     # a set of readers that cannot be set up: readings still work, one reader each
-    $broken = @{ Pool = [runspacefactory]::CreateRunspacePool(1, 1); Opening = $null }; $broken.Opening = $broken.Pool.BeginOpen($null, $null); $broken.Pool.Dispose()
+    $broken = @{ Pool = [runspacefactory]::CreateRunspacePool(1, 1); Opening = $null }; $broken.Pool.Open(); $broken.Pool.Dispose()   # opened then closed: same on PowerShell 5.1 and 7
     $keep = $readers; $readers = $broken
     $script:testOut = $null; $null = Start-Reading { 'still read' } @{} 'Complete-Test'; Wait-Readings
     $readers = $keep

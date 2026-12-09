@@ -4,7 +4,7 @@
 ## Executive Summary
 RD Browser is a search bar near the Windows clock that finds RD folders, protocols and client projects on the NAS and opens their files. The code is in good shape: no bug was found that gives a wrong result, and the new recent-item squares follow the existing patterns. This review looked mainly for **slowness**, and measured it rather than guessing. **The most important point:** each time the list of folders is refreshed (at most once a minute, when the bar is opened), the bar does a preparation step on the window itself that took **about 3 seconds for 3,000 folders** in the test. During that time the bar does not react to typing. The fix moves that step out of sight and makes it about 10 times cheaper (finding 1). Opening the bar also reads the settings file on the NAS while the window waits (finding 2), so a slow NAS delays the bar.
 
-> **Status on 2026-12-09:** all 10 findings are fixed on branch `claude/awesome-hypatia-l0hd3o`, and the checks now live in `tests/Check-RDBar.ps1` (37 checks, all passing). Every search gives the same results as before, measured on the same list. Measured results are in [Results after the changes](#results-after-the-changes). Still to do: try the window on one Windows PC before the NAS (README, "Releasing a new version").
+> **Status on 2026-12-09:** all 10 findings are fixed on branch `claude/awesome-hypatia-l0hd3o`, and the checks now live in `tests/Check-RDBar.ps1` (45 checks after the follow-up reviews below, all passing). Every search gives the same results as before, measured on the same list. Measured results are in [Results after the changes](#results-after-the-changes). Still to do: try the window on one Windows PC before the NAS (README, "Releasing a new version").
 
 ## Project Overview
 
@@ -175,7 +175,7 @@ A second, line-by-line review of the whole branch (recent squares and the change
 
 | # | Point | Fix | Checked by |
 |---|---|---|---|
-| A | Only 4 readers: at opening, the settings, folder list and 4 recent folders filled them, so the folder the person typed could wait (up to a minute behind a share that does not answer) | A second set of 4 readers for what the person asks for (a folder's files) | "A folder asked for does not wait behind background readings" |
+| A | Only 4 readers: at opening, the settings, folder list and 4 recent folders filled them, so the folder the person typed could wait (up to a minute behind a share that does not answer) | A second set of 4 readers for what the person waits for (a folder's files; since round 2, the folder list too) | "A folder asked for does not wait behind background readings" |
 | B | After a change of search locations, a scan of the former locations could be kept until the next opening | A list read for former locations is dropped and read again | "A list of former locations is dropped and read again" |
 | C | Changed settings arriving while the bar is open reset the view (an opened folder became the list again; the shortcut prompt was replaced) | The same folder is shown again, a list keeps its line, the prompt stays | "Settings changed while a folder is open" |
 | D | A damaged icon file was never redrawn | Written aside then put in place; redrawn if under 1 KB | "Icon file: redrawn if damaged, kept if fine" |
@@ -183,6 +183,18 @@ A second, line-by-line review of the whole branch (recent squares and the change
 | F | The tray's "Ouvrir l'emplacement" could use out-of-date settings | Reads the settings again first (opening the folder asks the NAS anyway) | code reading |
 | G | README said a settings change applies "within a minute" | Says when it really applies | n/a |
 | H | One timing of the check script mostly measured its own waiting | Times only the start of the readings | n/a |
+
+## Three more review rounds (2026-12-09)
+
+After the follow-up above, the branch went through three more "fix, then review again" rounds. Each round fixed everything it found, and the check script was run after each one.
+
+| Round | What was found | What was done | Checks after |
+|---|---|---|---|
+| 1 | Changed settings could still lose the highlighted line, or a key pressed while a folder was re-shown; Ctrl+letter on a recent item whose files were not read yet only blinked; the tray's "Ouvrir l'emplacement" made the bar wait for the NAS; idle readers were kept for ever | Place kept (line, lists, pressed key mapped by button name); Ctrl+letter acts once the files are known; Explorer waits for the NAS, not the bar; idle readers let go after 2 minutes | 43 / 43 |
+| 2 | The folder list shared the background readers, so it could queue behind recent folders; a set of readers that failed to start would stop every reading | Folder list read by the set the person waits on; a broken set falls back to one fresh reader per reading, as before | 45 / 45 |
+| 3 | Code: nothing new. Check script: the "readers that cannot be set up" check could stop the script early on Windows PowerShell 5.1; this report was out of date | Check made the same on 5.1 and 7; this section added | 45 / 45 |
+
+Not tested here: the window itself and Windows PowerShell 5.1 (one Windows PC, README "Releasing a new version").
 
 ## What's Working Well
 - **Slow work is already kept away from typing:** the "never ask the NAS while typing" rule from the last review holds everywhere.
