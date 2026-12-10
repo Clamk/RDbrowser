@@ -1,6 +1,7 @@
 ﻿Décembre 2026
 
 • Échap revient en arrière : d'un résultat de recherche (trouvé ou non), il ramène à l'accueil et à vos éléments récents ; un second Échap masque la barre.
+• Flèches : dans un dossier trouvé, ↓ passe du Dossier à Manip, Study Plan, Rapport final, puis aux autres fichiers ; Entrée ouvre ce qui est surligné. Dans un protocole, ↓ passe du PDF au Word.
 • Récemment ouverts : chaque élément a maintenant de petits carrés pour ses fichiers (D dossier, M Manip, S Study Plan, R Rapport final ; P et W pour un protocole). Un clic ouvre le fichier directement ; Ctrl+lettre fait de même sur la ligne surlignée. Un petit chiffre = plusieurs fichiers, la liste s'ouvre pour choisir.
 • Plus rapide : la barre s'ouvre tout de suite même quand le NAS est lent, et la recherche par mot (ELISA) suit la frappe sans ralentir.
 • Nouvelle couleur par défaut : Pétrole. L'ancienne (Sarcelle) reste disponible dans le choix des couleurs.

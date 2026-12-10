@@ -23,8 +23,8 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 | `ALP2`, `AL` | Client project ALP002 / all codes starting with AL |
 | `ELISA` | Names containing the word |
 
-- **Folder found:** on the left, shortcut cards for the files that exist (Ctrl+D/M/S/R); on the right, its other files. Entrée opens the folder. A key with nothing to open makes the box blink.
-- **Protocol:** Ctrl+P = PDF, Ctrl+W = Word.
+- **Folder found:** on the left, shortcut cards for the files that exist (Ctrl+D/M/S/R); on the right, its other files. ↓ goes from the Dossier card to the other cards, then to the files; Entrée opens what is highlighted (the folder, at first). A key with nothing to open makes the box blink.
+- **Protocol:** Ctrl+P = PDF, Ctrl+W = Word (or ↓ then Entrée for the Word).
 - **Empty box:** your last 4 opened items (this PC only). Each has small squares for its key files (D, M, S, R; P, W for a protocol): click one, or press Ctrl+its letter on the highlighted item, to open that file. A small number means several files: a list opens to choose.
 - **Keys:** ↑ ↓ Entrée to choose, Échap to go back one step (from a search, to your recent items), then to hide, Alt+1–6 for shared links, Alt+7–0 for your own links.
 - **Icon menu (right-click):** Nouveautés, Redémarrer (applies an update), Quitter.

@@ -30,7 +30,8 @@ $functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Con
              'Get-FileType', 'Get-FileIcon', 'Get-FolderFiles', 'Start-Reading', 'Complete-Reading', 'Receive-Readings', 'Start-ProjectScan',
              'Complete-ProjectScan', 'Find-Projects', 'Get-Plain', 'Find-ByWords', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
              'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons', 'Get-ButtonsText',
-             'Get-ButtonIndex', 'Open-AppFiles', 'Invoke-Escape'
+             'Get-ButtonIndex', 'Open-AppFiles', 'Invoke-Escape',
+             'Invoke-Enter', 'Move-Sel', 'Get-CardStops', 'Get-Live', 'Get-Count'
 $variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'typeOf', 'cardTints', 'recentMinis'
 $missing = New-Object Collections.ArrayList; [void]$missing.AddRange($functions); [void]$missing.AddRange(@($variables | ForEach-Object { "`$$_" }))
 foreach ($st in $ast.EndBlock.Statements) {
@@ -49,6 +50,9 @@ function Select-Folder($folder) {   # as when its files take a while; or, with $
     $S.FilesLoading = -not $filesAtOnce; $S.Matches = $(if ($filesAtOnce) { $filesAtOnce } else { @{} })
 }
 function Invoke-Button($i) { $script:invoked = $i }
+function Invoke-Row($i) { $script:row = $i }
+function Open-Target($path) { $script:opened = $path }
+function Open-Doc($which) { $script:doc = $which }
 function Hide-Bar { $script:hidden = $true }
 function Start-Capture { $script:promptAgain = $true }
 function Save-AppIco { $script:iconDrawn = $true }
@@ -254,6 +258,21 @@ try {
     Add-Result 'Échap: one step back, then the main window, then hidden' ($steps -eq 'folder > chooseFolder > main window > hidden' -and $notFound) `
         "list of files > $steps; from « introuvable »: main window: $notFound"
     $S.Mode = 'empty'; $S.FolderPick = $null; $S.Folder = $null
+
+    # ---------------------------------------------------------------- ↑ ↓ in a folder: the shortcut column, then the other files
+    $S.Mode = 'folder'; $S.Matches = @{ 1 = @('manip'); 2 = @(); 3 = @('r1', 'r2') }; $S.Files = @('a.pdf', 'b.pptx'); $S.Sel = -1
+    $name = { switch ($S.Sel) { -1 { 'Dossier' } -3 { 'Manip' } -5 { 'Rapport final' } default { "file $($S.Sel + 1)" } } }
+    $down = @(foreach ($k in 1..5) { Move-Sel 1; & $name }) -join ' > '
+    $S.Sel = -1; Move-Sel -1; $up = & $name
+    $S.Sel = -3; $invoked = $null; Invoke-Enter; $enterCard = $invoked -eq 1
+    $S.Sel = -1; $opened = $null; $S.Folder = [pscustomobject]@{ FullName = 'the folder' }; Invoke-Enter; $enterFolder = $opened -eq 'the folder'
+    $S.Mode = 'chooseFile'; $S.PickLabel = 'Rapport final'; $S.FolderPick = $null; Invoke-Escape; $backToCard = & $name
+    Add-Result '↓ in a folder: Dossier, its cards, then its files' ($down -eq 'Manip > Rapport final > file 1 > file 2 > Dossier' -and $up -eq 'file 2' -and $enterCard -and $enterFolder -and $backToCard -eq 'Rapport final') `
+        "Dossier > $down; ↑ from Dossier: $up; Entrée on Manip opens it: $enterCard; Échap from the Rapport final list: $backToCard highlighted"
+    $S.Mode = 'protocol'; $S.Folder = [pscustomobject]@{ Docs = [pscustomobject]@{ Pdf = 'p.pdf'; Word = 'w.docx' } }; $S.Sel = -1
+    Move-Sel 1; $invoked = $null; Invoke-Enter; $word = $invoked -eq 1; Move-Sel 1; $doc = $null; Invoke-Enter
+    Add-Result '↓ in a protocol: PDF, then Word' ($word -and $doc -eq 'default') "↓ then Entrée opens the Word: $word; ↓ again, back to the PDF: $($doc -eq 'default')"
+    $S.Mode = 'empty'; $S.Folder = $null; $S.Sel = -1; $S.Files = @(); $S.Matches = @{}
 
     # ---------------------------------------------------------------- icon file: drawn when missing or damaged, not otherwise
     $icoFile = Get-TmpPath 'pc/RD_Browser_petrole.ico'

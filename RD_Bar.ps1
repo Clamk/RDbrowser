@@ -6,7 +6,8 @@
 #   Recherche (SearchPaths) : un numéro (7, RD7, PR12) = dossier numéroté ; des lettres + un numéro (ALP2) = projet client ;
 #   des lettres seules (AL) = projets dont le code commence ainsi ; un mot (ELISA, 3 lettres ou plus) = dossiers dont le nom le contient.
 #   Dossier trouvé : à gauche une colonne de raccourcis (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), seulement ceux
-#   qui existent ; à droite les autres fichiers de sa racine, rangés par type. Entrée sans fichier surligné = ouvrir le dossier.
+#   qui existent ; à droite les autres fichiers de sa racine, rangés par type. ↓ ↑ passent du Dossier aux autres raccourcis,
+#   puis aux fichiers ; Entrée ouvre ce qui est surligné (rien d'autre : le dossier).
 #   Une touche sans fichier à ouvrir fait clignoter la case (les fichiers absents ne sont jamais nommés).
 #   Mode d'emploi, réglages, mises à jour et dépannage : README.md (dans le dépôt GitHub).
 #   Récemment ouverts : case vide = les 4 derniers éléments ouverts sur ce PC (recents.json) ; Entrée le réaffiche dans la barre.
@@ -949,6 +950,8 @@ $S = @{ Mode = 'empty'; Sel = -1; Rd = $null; Kind = $null; Where = $null; Folde
         FilesLoading = $false; PendingButton = $null; RecentAct = $null; Shown = 0 }   # Restore: a recent item being shown again; FilesLoading: a folder's files are
                                                                      # still being read; Shown counts the folders shown, to drop late results
 # RecentAct: a recent item's square was clicked: its action and that item's search, done once the item is shown again
+# Sel: the highlighted line (0, 1 ...). In a folder or protocol, a card instead: -1 = the Dossier card (a protocol: its PDF),
+#      -2 - i = shortcut card i (Manip = card 1 -> -3; a protocol's Word -> -3).
 $fg = [Windows.Controls.TextBlock]::ForegroundProperty
 
 function Set-Message($text, [switch]$IsError) {
@@ -1060,8 +1063,8 @@ function Build-Tiles {   # the shortcut column: only what exists; Entrée opens 
     if ($m -eq 'protocol') {   # its PDF and/or Word; Entrée opens the PDF, or the Word when there is no PDF
         $d = $S.Folder.Docs
         $Tiles.ItemsSource = @(
-            if ($d.Pdf)  { New-Card 0 'pdf' 'pdf' 'PDF' (Split-Path $d.Pdf -Leaf) "$($d.Pdf) (Entrée ou Ctrl+P)" $true '↵' }
-            if ($d.Word) { New-Card 1 'doc' 'doc' 'Word' (Split-Path $d.Word -Leaf) "$($d.Word) ($(if (-not $d.Pdf) { 'Entrée ou ' })Ctrl+W)" (-not $d.Pdf) $(if ($d.Pdf) { 'W' } else { '↵' }) }
+            if ($d.Pdf)  { $sel = $S.Sel -eq -1; New-Card 0 'pdf' 'pdf' 'PDF' (Split-Path $d.Pdf -Leaf) "$($d.Pdf) ($(if ($sel) { 'Entrée ou ' })Ctrl+P)" $sel $(if ($sel) { '↵' } else { 'P' }) }
+            if ($d.Word) { $sel = $S.Sel -eq -3 -or ($S.Sel -eq -1 -and -not $d.Pdf); New-Card 1 'doc' 'doc' 'Word' (Split-Path $d.Word -Leaf) "$($d.Word) ($(if ($sel) { 'Entrée ou ' })Ctrl+W)" $sel $(if ($sel) { '↵' } else { 'W' }) }
         )
         return
     }
@@ -1072,12 +1075,13 @@ function Build-Tiles {   # the shortcut column: only what exists; Entrée opens 
         $letter = Get-ButtonLetter $i
         $key = "Ctrl+$letter"
         if ($b.Type -eq 'folder') {
-            $sel = $m -eq 'folder' -and $S.Sel -lt 0
+            $sel = $m -eq 'folder' -and $S.Sel -eq -1
             New-Card $i 'folder' 'folder' $b.Label 'Ouvrir le dossier' "Ouvrir le dossier dans l'Explorateur ($(if ($sel) { 'Entrée ou ' })$key)" $sel $(if ($sel) { '↵' } else { $letter })
         } elseif ($found.Count) {   # a file button with nothing found is not shown at all
+            $sel = $m -eq 'folder' -and $S.Sel -eq -2 - $i   # reached with ↓ from the Dossier card
             $sub = if ($found.Count -gt 1) { "$($found.Count) fichiers" } else { $found[0].Name }
             $icon = Get-FileIcon $found[0].Extension
-            New-Card $i $icon $icon $b.Label $sub "$sub · Ouvrir le fichier $($b.Label) ($key)" $false $letter   # tip: the full name, in case it is cut
+            New-Card $i $icon $icon $b.Label $sub "$sub · Ouvrir le fichier $($b.Label) ($(if ($sel) { 'Entrée ou ' })$key)" $sel $(if ($sel) { '↵' } else { $letter })   # tip: the full name, in case it is cut
         }
     })
 }
@@ -1325,7 +1329,25 @@ function Complete-FolderFiles($job, $files) {   # the files of a folder have bee
     if ($null -ne $b -and $S.Visible) { Invoke-Button $b }   # a shortcut key pressed while the files were being read
 }
 
-function Move-Sel($step) {
+function Get-CardStops {   # the shortcut cards shown, top to bottom, as $S.Sel values (-1 = the Dossier card, -2 - i = card i)
+    if ($S.Mode -eq 'protocol') { return @(-1) + @(if ($S.Folder.Docs.Pdf -and $S.Folder.Docs.Word) { -3 }) }   # PDF, then Word
+    $stops = New-Object Collections.ArrayList
+    for ($i = 0; $i -lt $buttons.Count; $i++) {
+        $b = $buttons[$i]
+        if ($b.Type -eq 'folder') { if ($stops -notcontains -1) { [void]$stops.Add(-1) } }
+        elseif ($b.Type -eq 'file' -and @($S.Matches[$i]).Count) { [void]$stops.Add(-2 - $i) }
+    }
+    if ($stops -notcontains -1) { $stops.Insert(0, -1) }   # no Dossier card: "nothing highlighted" (Entrée = the folder) comes first
+    @($stops)
+}
+
+function Move-Sel($step, [switch]$Wheel) {   # ↑ ↓; -Wheel: the mouse wheel over a list, which only moves along its lines
+    if ($S.Mode -in 'folder', 'protocol' -and -not $Wheel) {   # the shortcut column top to bottom, then the other files, then round again
+        $stops = @(Get-CardStops) + @(Get-Live)
+        $at = [math]::Max(0, [array]::IndexOf($stops, $S.Sel))
+        $S.Sel = $stops[($at + $step + $stops.Count) % $stops.Count]
+        return Render
+    }
     $live = @(Get-Live)
     if (-not $live.Count) { return }
     $idx = [array]::IndexOf($live, $S.Sel)
@@ -1749,8 +1771,18 @@ function Show-Nothing {   # a key with nothing to open (no such file here): the 
     $SearchArea.BeginAnimation([Windows.UIElement]::OpacityProperty, $blink)
 }
 
+function Invoke-Enter {   # Entrée: the highlighted line or card; none: the folder itself (a protocol: its PDF, else its Word)
+    if ($S.Sel -ge 0) { Invoke-Row $S.Sel }   # a highlighted line (recent item, list line, file)
+    elseif ($S.Sel -le -2 -and $S.Mode -in 'folder', 'protocol') { Invoke-Button (-2 - $S.Sel) }   # a shortcut card reached with ↓
+    elseif ($S.Mode -eq 'protocol') { Open-Doc 'default' }
+    elseif ($S.Mode -eq 'folder') { Open-Target $S.Folder.FullName -Remember }
+}
+
 function Invoke-Escape {   # Échap: one step back; from a search, the main window (recent items); from there, the bar hides
-    if ($S.Mode -eq 'chooseFile') { $S.Pick = $null; $S.Mode = 'folder'; $S.Sel = -1; Render }   # list of matching files -> the folder
+    if ($S.Mode -eq 'chooseFile') {   # list of matching files -> the folder, its card highlighted
+        $i = Get-ButtonIndex $S.PickLabel
+        $S.Pick = $null; $S.Mode = 'folder'; $S.Sel = $(if ($i -ge 0) { -2 - $i } else { -1 }); Render
+    }
     elseif ($S.Mode -in 'folder', 'protocol' -and $S.FolderPick) {                                # the folder -> the list it was chosen from
         $S.Pick = $S.FolderPick; $S.FolderPick = $null; $S.Folder = $null; $S.Mode = 'chooseFolder'; $S.Sel = 0; Render
     }
@@ -1806,7 +1838,7 @@ $RecentList.Add_MouseLeftButtonUp({ param($src, $e)   # a square opens its file;
     if ($null -ne $d.Act) { Invoke-RecentMini $d.I $d.Act } elseif ($null -ne $d.I) { Open-Recent $d.I }
 })
 $Tiles.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.On) { Invoke-Button $d.I } })
-$Rows.Add_PreviewMouseWheel({ param($src, $e) if ($S.Mode -in 'folder', 'chooseFolder', 'chooseFile') { $e.Handled = $true; Move-Sel $(if ($e.Delta -gt 0) { -1 } else { 1 }) } })   # scroll long lists
+$Rows.Add_PreviewMouseWheel({ param($src, $e) if ($S.Mode -in 'folder', 'chooseFolder', 'chooseFile') { $e.Handled = $true; Move-Sel $(if ($e.Delta -gt 0) { -1 } else { 1 }) -Wheel } })   # scroll long lists
 $Links.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.Path) { Open-Target $d.Path } })
 $MyLinks.Add_MouseLeftButtonUp({ param($src, $e) $d = $e.OriginalSource.DataContext; if ($d.Path) { Open-Target $d.Path } })
 $MyLinks.Add_MouseRightButtonUp({
@@ -1867,12 +1899,7 @@ $window.Add_PreviewKeyDown({
         'Escape' { return Invoke-Escape }
         'Down'   { return Move-Sel 1 }
         'Up'     { return Move-Sel -1 }
-        'Return' {
-            if ($S.Sel -ge 0) { Invoke-Row $S.Sel }   # a highlighted line (recent item, list line, file)
-            elseif ($S.Mode -eq 'protocol') { Open-Doc 'default' }
-            elseif ($S.Mode -eq 'folder') { Open-Target $S.Folder.FullName -Remember }
-            return
-        }
+        'Return' { return Invoke-Enter }
     }
     $digit = if ($key -match '^(D|NumPad)(\d)$') { [int]$Matches[2] }
     if ($null -ne $digit -and $mods -eq 'Alt') {   # Alt+1..6 = shared links, Alt+7 8 9 0 = the first 4 of "Mes liens"
