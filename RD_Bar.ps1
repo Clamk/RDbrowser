@@ -166,7 +166,7 @@ function ConvertFrom-Settings([string]$text) {
     #   Name = value | Option=value | Flag        (# or ; at the start = a note; the first "=" ends the name)
     # The order of the lines is kept. A line that cannot be understood is skipped and named in Warnings; the rest still loads.
     $options = @{   # what each section accepts after "|"; $true = a flag (present = on)
-        SearchPaths = @{ Prefix = $false; Words = $true; Files = $true }
+        SearchPaths = @{ Prefix = $false; Words = $true; Files = $true }   # Words: no longer used (words are searched everywhere), still accepted
         QuickLinks  = @{ Icon = $false }
         Buttons     = @{ Pattern = $false; Extensions = $false; Shortcut = $false }
         Settings    = @{ }
@@ -266,8 +266,7 @@ function Use-Config($read) {
     }
     # Search locations (SearchPaths): each has a Name, a Path and, for numbered folders, a Prefix (RD, PR ...).
     #   With a Prefix : folders directly inside, named prefix + number (RD007, PR012). Digits alone go to the FIRST of them.
-    #   Without       : client folders, each holding project folders whose name has a code (ALP002), searched by code.
-    #   Words         : words typed (ELISA) are also looked for in this location's folder names (only where it is set).
+    #   Without       : client folders, each holding project folders (ALP002 Essai); the client's name is searched too.
     #   Files         : documents instead of folders (protocols): PDF and Word files in the location and in each of its
     #                   subfolders (A, B ...), grouped by number (PR012 .pdf + .docx = one protocol, offered as PDF / Word).
     $list = @($config.SearchPaths)
@@ -275,13 +274,13 @@ function Use-Config($read) {
         $path = "$($l.Path)".Trim()
         if (-not $path -and "$($l.Prefix)".Trim() -ne 'RD') { continue }   # a location without a path is not used yet (RD keeps ".." as its default)
         try { $full = [IO.Path]::GetFullPath([IO.Path]::Combine($SourceDir, $path)) } catch { continue }
-        [pscustomobject]@{ Name = "$($l.Name)"; Prefix = "$($l.Prefix)".Trim().ToUpper(); Root = $full; Words = ($l.Words -eq $true); Files = ($l.Files -eq $true) }
+        [pscustomobject]@{ Name = "$($l.Name)"; Prefix = "$($l.Prefix)".Trim().ToUpper(); Root = $full; Files = ($l.Files -eq $true) }
     })
     $numbered = @($locations | Where-Object Prefix)
     $script:root      = if ($numbered.Count) { $numbered[0].Root } else { $SourceDir }   # also the tray menu's "Ouvrir l'emplacement des dossiers RD"
-    # what the background list reads: "<files|num|code>|<words 1/0>|<name>|<prefix>|<path>"; also tells when it must be read again
+    # what the background list reads: "<files|num|code>|<name>|<prefix>|<path>"; also tells when it must be read again
     $script:scanSpec  = @(foreach ($l in $locations) {
-        "$(if ($l.Files) { 'files' } elseif ($l.Prefix) { 'num' } else { 'code' })|$([int]$l.Words)|$($l.Name)|$($l.Prefix)|$($l.Root)"
+        "$(if ($l.Files) { 'files' } elseif ($l.Prefix) { 'num' } else { 'code' })|$($l.Name)|$($l.Prefix)|$($l.Root)"
     })
     $script:scanKey   = $scanSpec -join ' ; ' 
     $script:buttons = @($config.Buttons)
@@ -376,37 +375,189 @@ if (-not $isFirst) { return }
 Read-Config
 Update-ShortcutIcons
 
-# ---------------------------------------------------------------- RD lookup
-# What was typed:
-#   a location's prefix + digits (RD7, pr 12) -> that numbered location;  digits alone (7) -> the first numbered location
-#   other letters + digits (ALP2, alp 002)     -> a project code in the client locations
-#   letters alone (2 or more, not a prefix)    -> every project whose code starts with them, and folders whose name has that word
-#   any other text (3 or more characters)      -> folders whose name has those words, in locations marked "Words": true
-function Get-Query($text) {
-    $t = "$text".Trim()
-    $numbered = @($locations | Where-Object Prefix)
-    if ($t -match '^([a-z]{1,8})?[\s_-]*(\d{1,6})$') {
-        $letters = "$($Matches[1])".ToUpper(); $number = [int]$Matches[2]
-        $loc = if (-not $letters) { $numbered | Select-Object -First 1 } else { $numbered | Where-Object Prefix -eq $letters | Select-Object -First 1 }
-        if ($loc) { return @{ Kind = 'rd'; Loc = $loc; Number = $number; Label = '{0}{1:D3}' -f $loc.Prefix, $number } }
-        if (-not $letters) { return }
-        return @{ Kind = 'project'; Letters = $letters; Number = $number; Label = '{0}{1:D3}' -f $letters, $number; Text = $t }
-    }
-    # a prefix alone (RD, PR) is on its way to a number: nothing yet
-    if ($t -match '^[a-z]{2,8}$' -and @($numbered | ForEach-Object Prefix) -notcontains $t.ToUpper()) {
-        return @{ Kind = 'project'; Letters = $t.ToUpper(); Number = $null; Label = $t.ToUpper(); Text = $t }
-    }
-    # any other text of 3 characters or more (IL-6, lyse cellulaire): words to find in folder names
-    if ($t.Length -ge 3 -and $t -match '[a-z]') { return @{ Kind = 'word'; Number = $null; Label = $t; Text = $t } }
+# ---------------------------------------------------------------- search
+# One search for every location (docs/plan-search-rework.md). Each name is prepared once, out of sight, when the list of
+# folders is read: lower case, no accents, split into words, numbers and codes. "RD042 Essai stabilité" becomes the line
+# " rd 42 rd#42 essai stabilite ". What was typed is split by the same rule (RdSearch, below), then:
+#   digits alone (42)                                -> the folder with that number in the first numbered location (RD)
+#   a location's prefix and a number (RD42, pr 12)  -> that number in that location; other words typed narrow it down
+#   other letters joined to a number (ALP2, IL-6)    -> that exact code, in every location; other words narrow it down
+#   words (essai, lyse cell, alp 2)                  -> names with all these words, each from its start; numbers exact
+# Results, best first: exact code or number (then nothing else); all words whole; all words as word starts; and only
+# if nothing was found, words of 5 letters or more with one typing mistake ("résultats approchants").
+# Within each: items opened recently, then the locations in the settings' order, then the names in natural order.
+# The rules for splitting names and for typing mistakes, written once, in C#: the background reader and the window both use them.
+$searchCode = @'
+namespace RdBar {
+using System; using System.Collections.Generic; using System.Globalization; using System.Text;
+
+// A piece of a name, or of what was typed: a word, a number, or a word followed by a number (a code: ALP002, IL-6, RD 42)
+public class RdPart {
+    public string Word;     // letters, lower case without accents; null for a number alone
+    public string Number;   // digits without leading zeros (042 -> 42); null for a word alone
+    public bool Joined;     // word and number written together or joined by - or _ (ALP002, IL-6), not by a space (RD 42)
+    public string Code { get { return Word + "#" + Number; } }   // alp#2
 }
 
-function Find-NumberedFolder($loc, $number) {   # PR12 finds PR012, PR12, PR-012, "PR012 Lyse cellulaire"; not PR0121
-    $rx = '^' + [regex]::Escape($loc.Prefix) + '[\s_-]*0*' + $number + '(?!\d)'
-    # Only the list read in the background (instant). The NAS is never asked while typing: that listed the whole folder
-    # at each key, and froze the bar on a slow network. If the list is over a minute old, a new one is read; the caller
-    # shows "Chargement…" and searches again when it arrives (so a folder created a moment ago is still found).
-    foreach ($p in $projIndex) { if ($p.Loc -eq $loc.Name -and -not $p.Docs -and $p.Name -match $rx) { return $p } }
-    if ($null -eq $projIndex -or ((Get-Date) - $projStamp).TotalSeconds -ge 60) { Start-ProjectScan }
+// The rules for reading names and what was typed. Written once here, used both by the background reader and by the window.
+// Only simple C# (version 5): Windows PowerShell 5.1 compiles it with an older compiler.
+public static class RdSearch {
+    // lower case, accents removed, œ æ ß spelled out: "Stabilité" -> "stabilite"
+    public static string Plain(string text) {
+        if (string.IsNullOrEmpty(text)) return "";
+        string d = text.ToLowerInvariant().Replace("\u0153", "oe").Replace("\u00e6", "ae").Replace("\u00df", "ss").Normalize(NormalizationForm.FormD);
+        StringBuilder sb = new StringBuilder(d.Length);
+        foreach (char c in d) if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark) sb.Append(c);
+        return sb.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    // "RD042 Essai stabilité" -> rd+42 (joined), essai, stabilite. A number right after a word, with nothing, spaces, - or _
+    // between them, makes one part with it; any other sign between them (. , ( ...) keeps them apart.
+    public static RdPart[] Parts(string text) {
+        string t = Plain(text);
+        List<RdPart> parts = new List<RdPart>();
+        RdPart open = null;      // the last part, if it is a word that a number may still join
+        bool space = false;      // a space since that word
+        int i = 0;
+        while (i < t.Length) {
+            char c = t[i];
+            if (char.IsLetter(c)) {
+                int s = i; while (i < t.Length && char.IsLetter(t[i])) i++;
+                open = new RdPart(); open.Word = t.Substring(s, i - s); parts.Add(open); space = false;
+            } else if (c >= '0' && c <= '9') {
+                int s = i; while (i < t.Length && t[i] >= '0' && t[i] <= '9') i++;
+                string n = t.Substring(s, i - s).TrimStart('0'); if (n.Length == 0) n = "0";
+                if (open != null) { open.Number = n; open.Joined = !space; }
+                else { RdPart p = new RdPart(); p.Number = n; parts.Add(p); }
+                open = null;
+            } else {
+                if (char.IsWhiteSpace(c)) space = true; else if (c != '-' && c != '_') open = null;
+                i++;
+            }
+        }
+        return parts.ToArray();
+    }
+
+    // a name ready to search: its words, numbers and codes between spaces. "RD042 Essai stabilité" -> " rd 42 rd#42 essai stabilite "
+    // So " stab" finds a word starting with stab, " essai " the whole word, " 42 " the number 42 (not 420), " rd#42 " the code.
+    public static string Line(string text) {
+        StringBuilder sb = new StringBuilder(" ");
+        foreach (RdPart p in Parts(text)) {
+            if (p.Word != null) sb.Append(p.Word).Append(' ');
+            if (p.Number != null) sb.Append(p.Number).Append(' ');
+            if (p.Word != null && p.Number != null) sb.Append(p.Code).Append(' ');
+        }
+        return sb.ToString();
+    }
+
+    // the number of a name that starts with the prefix: ("RD042 Essai", "RD") -> "42"; ("RD_Browser", "RD") -> null
+    public static string Lead(string text, string prefix) {
+        if (string.IsNullOrEmpty(prefix)) return null;
+        RdPart[] parts = Parts(text);
+        if (parts.Length == 0 || parts[0].Word != Plain(prefix) || parts[0].Number == null) return null;
+        return parts[0].Number;
+    }
+
+    // natural order: numbers compared as numbers, signs ignored. "RD7" before "RD42" before "RD123"; "BET001" before "BET-004"
+    public static string SortKey(string text) {
+        StringBuilder sb = new StringBuilder();
+        foreach (RdPart p in Parts(text)) {
+            if (p.Word != null) sb.Append(p.Word).Append(' ');
+            if (p.Number != null) sb.Append(p.Number.PadLeft(12, '0')).Append(' ');
+        }
+        return sb.ToString();
+    }
+
+    // every distinct word (letters only, 4 letters or more) of the prepared names, in order: what typing mistakes are compared to
+    public static string[] Vocabulary(IEnumerable<string> lines) {
+        Dictionary<string, bool> words = new Dictionary<string, bool>();   // not HashSet: Windows PowerShell 5.1 compiles without System.Core
+        foreach (string line in lines) {
+            if (line == null) continue;
+            foreach (string w in line.Split(' ')) {
+                if (w.Length < 4) continue;
+                bool letters = true;
+                foreach (char c in w) if (!char.IsLetter(c)) { letters = false; break; }
+                if (letters) words[w] = true;
+            }
+        }
+        string[] list = new List<string>(words.Keys).ToArray();
+        Array.Sort(list, StringComparer.Ordinal);
+        return list;
+    }
+
+    // true if some word of the vocabulary starts with what was typed (then it is not a typing mistake)
+    public static bool Known(string typed, string[] vocab) {
+        foreach (string w in vocab) if (w.StartsWith(typed, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    // the words of the vocabulary whose start is one typing mistake away from what was typed:
+    // a letter missing (stabilte), extra (stabiliite), wrong (stabelite), or two letters swapped (stabiltie). "stabli" -> stabilite
+    public static string[] Near(string typed, string[] vocab) {
+        List<string> hits = new List<string>();
+        int n = typed.Length;
+        foreach (string w in vocab) {
+            for (int k = n - 1; k <= n + 1; k++) {
+                if (k > w.Length) break;
+                if (OneOff(typed, w.Substring(0, k))) { hits.Add(w); break; }
+            }
+        }
+        return hits.ToArray();
+    }
+
+    // true if a and b differ by one typing mistake at most
+    public static bool OneOff(string a, string b) {
+        if (Math.Abs(a.Length - b.Length) > 1) return false;
+        int i = 0;
+        while (i < a.Length && i < b.Length && a[i] == b[i]) i++;
+        if (a.Length == b.Length) {
+            if (i == a.Length) return true;                                  // the same
+            if (Rest(a, i + 1, b, i + 1)) return true;                       // one letter wrong
+            return i + 1 < a.Length && a[i] == b[i + 1] && a[i + 1] == b[i] && Rest(a, i + 2, b, i + 2);   // two letters swapped
+        }
+        if (a.Length > b.Length) return Rest(a, i + 1, b, i);               // one letter extra in a
+        return Rest(a, i, b, i + 1);                                         // one letter missing in a
+    }
+
+    static bool Rest(string a, int i, string b, int j) {   // a from i is the same as b from j, to the end
+        if (a.Length - i != b.Length - j) return false;
+        for (; i < a.Length; i++, j++) if (a[i] != b[j]) return false;
+        return true;
+    }
+}
+}
+'@
+
+# What was typed -> what to look for: Lead (a numbered location's own number), Codes, Numbers and Words; nothing yet for
+# an empty box, one letter, or a prefix alone (RD, PR: on its way to a number). Label: what the bar shows (RD042, ALP002 ...).
+function Read-Search($text) {
+    $parts = @([RdBar.RdSearch]::Parts("$text"))
+    $numbered = @($locations | Where-Object Prefix)
+    $q = @{ Lead = $null; Loc = $null; Codes = @(); Numbers = @(); Words = @(); Label = "$text".Trim() }
+    if ($parts.Count -eq 1 -and $null -eq $parts[0].Word) {   # digits alone: the first numbered location
+        if (-not $numbered.Count) { return }
+        $q.Loc = $numbered[0]; $q.Lead = [RdBar.RdSearch]::Plain($q.Loc.Prefix) + '#' + $parts[0].Number
+        $q.Label = $q.Loc.Prefix + $parts[0].Number.PadLeft(3, '0')
+        return $q
+    }
+    foreach ($p in $parts) {
+        $loc = $null
+        if ($p.Word -and $null -ne $p.Number -and -not $q.Lead) { $loc = $numbered | Where-Object { $_.Prefix -eq $p.Word.ToUpperInvariant() } | Select-Object -First 1 }
+        if ($loc) { $q.Loc = $loc; $q.Lead = $p.Code }
+        elseif ($p.Word -and $null -ne $p.Number -and $p.Joined) { $q.Codes += $p.Code }
+        else {
+            if ($p.Word -and $p.Word.Length -ge 2) { $q.Words += $p.Word }   # one letter alone is ignored (elisa w = elisa, until "we")
+            if ($null -ne $p.Number) { $q.Numbers += $p.Number }
+        }
+    }
+    if (-not ($q.Lead -or $q.Codes.Count -or $q.Numbers.Count -or $q.Words.Count)) { return }
+    if (-not ($q.Lead -or $q.Codes.Count -or $q.Numbers.Count) -and $q.Words.Count -eq 1 -and @($numbered | ForEach-Object Prefix) -contains $q.Words[0].ToUpperInvariant()) { return }
+    $code = if ($q.Lead) { $q.Lead } else { @($q.Codes)[0] }
+    if ($parts.Count -eq 1 -and $code) {   # a number or a code alone: shown as RD042, ALP002
+        $w, $n = $code -split '#'
+        $q.Label = $w.ToUpperInvariant() + $n.PadLeft(3, '0')
+    }
+    $q
 }
 
 function Find-Files($files, $btn) {   # among the folder's files, those a button looks for (newest first)
@@ -454,8 +605,9 @@ public class RdHotkey : NativeWindow, IDisposable {
 }
 '@
 
-# Standard Windows browse window (same as Explorer, with an address bar for \\server paths), for a file or a folder
-Add-Type -TypeDefinition @'
+# Standard Windows browse window (same as Explorer, with an address bar for \\server paths), for a file or a folder.
+# The search rules ($searchCode) are compiled with it: one compilation is quicker at start-up than two.
+Add-Type -TypeDefinition (@'
 using System; using System.Runtime.InteropServices;
 public static class RdPicker {
     [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialog { }
@@ -500,7 +652,7 @@ public static class RdPicker {
         } finally { Marshal.ReleaseComObject(d); }
     }
 }
-'@
+'@ + "`n" + $searchCode)
 
 # Returns the registered shortcut, or nothing if the text is invalid or another program already uses it
 function Register-Hotkey($text) {
@@ -942,10 +1094,10 @@ $readFiles = { param($path) try { $d = [IO.DirectoryInfo]$path; if ($d.Exists) {
 #   none          nothing found for what was typed
 #   folder        one folder found ($S.Folder): shortcut column + its other files ($S.Files); while $S.FilesLoading, only the Dossier card
 #   protocol      one protocol found ($S.Folder, its PDF and Word in .Docs): PDF and Word cards
-#   chooseFolder  several folders or protocols found ($S.Pick): choose one
+#   chooseFolder  several folders or protocols found ($S.Pick), or guesses for a typing mistake ($S.Near): choose one
 #   chooseFile    several files for one shortcut, e.g. two Manip ($S.Pick): choose one; Échap goes back to the folder
 # $S.FolderPick keeps the list a folder or protocol was chosen from, so that Échap can go back to it.
-$S = @{ Mode = 'empty'; Sel = -1; Rd = $null; Kind = $null; Where = $null; Folder = $null; Matches = @{}; Files = @(); Pick = $null; PickLabel = ''; PickTotal = 0; FolderPick = $null
+$S = @{ Mode = 'empty'; Sel = -1; Rd = $null; Near = $false; Where = $null; Folder = $null; Matches = @{}; Files = @(); Pick = $null; PickLabel = ''; PickTotal = 0; FolderPick = $null
         Recents = @(); Restore = $null; Visible = $false; Quitting = $false; Capture = $false; Dialog = $false
         FilesLoading = $false; PendingButton = $null; RecentAct = $null; Shown = 0 }   # Restore: a recent item being shown again; FilesLoading: a folder's files are
                                                                      # still being read; Shown counts the folders shown, to drop late results
@@ -1009,7 +1161,7 @@ function Render {
     switch ($m) {
         { $_ -in 'empty', 'recent' } {
             if ($configError) { Set-Message $configError -IsError }   # settings problem: say it where people look
-            else { Set-Message ('Tapez un numéro ou un code (' + (@($locations | ForEach-Object Name) -join ', ') + ')') }
+            else { Set-Message ('Tapez un numéro, un code ou des mots (' + (@($locations | ForEach-Object Name) -join ', ') + ')') }
         }
         'loading' { Set-Message 'Chargement de la liste…' }
         'none' {   # nothing found because the locations could not be read: say so, not just "introuvable"
@@ -1030,12 +1182,13 @@ function Render {
             elseif (@($S.Matches.Values | Where-Object { $_.Count }).Count) { Set-Message 'Pas d''autre fichier à la racine de ce dossier' }
             else { Set-Message 'Aucun fichier à la racine de ce dossier' }
         }
-        'chooseFolder' {   # several folders or protocols
+        'chooseFolder' {   # several folders or protocols; or guesses ($S.Near), even just one
             $Rows.ItemsSource = @(for ($i = $first; $i -le $last; $i++) {
                 $p = $S.Pick[$i]; New-Row $i $(if ($p.Docs) { $icons.pdf } else { $icons.folder }) $p.Name $p.Enterprise
             })
-            Set-Panel "Résultats pour « $($S.Rd) »" $(if ($S.PickTotal -gt $n) { "$n sur $($S.PickTotal)" } else { $n })
-            Set-Message $(if ($S.PickTotal -gt $n) { Join-Message "$($S.PickTotal) résultats pour $($S.Rd) - les $n premiers ici. Ajoutez le numéro pour les autres (ex. $($S.Rd)45)" $where }
+            Set-Panel "Résultats $(if ($S.Near) { 'approchants ' })pour « $($S.Rd) »" $(if ($S.PickTotal -gt $n) { "$n sur $($S.PickTotal)" } else { $n })
+            Set-Message $(if ($S.Near) { Join-Message "Rien d'exact pour « $($S.Rd) » : noms à une faute de frappe près" $where }
+                          elseif ($S.PickTotal -gt $n) { Join-Message "$($S.PickTotal) résultats - les $n premiers ici. Ajoutez un mot ou un numéro pour préciser" $where }
                           else { Join-Message "$n résultats pour $($S.Rd) - choisissez-en un" $where })
         }
         'chooseFile' {   # several files for one shortcut
@@ -1225,60 +1378,82 @@ function Open-Recent($i) {   # shows the item in the bar again, as if its code h
     $Box.CaretIndex = $Box.Text.Length
 }
 
-function Get-Plain($text) {   # lower case without accents (accents are split off, then removed), so "stabilite" finds "Stabilité"
-    "$text".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD) -replace '\p{Mn}', ''   # same in $readFolderList
+# The items for what was typed ($q from Read-Search), best first; Near: they are guesses (a typing mistake was assumed).
+function Find-Items($q) {
+    $recent = @{}; $k = 0
+    foreach ($r in @($S.Recents)) { if ($r.Key) { $recent[$r.Key] = $k++ } }   # most recent first
+    # an exact number or code: only the items that have it (found at once in the list's index); otherwise the whole list
+    $pool = if ($q.Lead) { $projKeys["$($q.Loc.Name)|$($q.Lead)"] } elseif ($q.Codes.Count) { $projKeys[$q.Codes[0]] } else { $projIndex }
+    if ($q.Lead -and $q.Loc.Files) { $pool = @($pool | Sort-Object Enterprise) }   # PR12 in subfolders A, B ...: in that order
+    $whole = @($q.Numbers) + @($q.Codes | Select-Object -Skip 1)   # what must be there exactly
+    $found = @(Select-Matching $pool $whole $q.Words $recent)
+    $near = $false
+    if (-not $found.Count -and $q.Words.Count -and $projVocab.Count) {
+        # nothing found: a word of 5 letters or more that starts no word of the list may be a typing mistake. The items
+        # kept are those with a word one mistake away (stabilte -> stabilite). Shorter words (WB, IL, IF) are too alike.
+        $kept = @(); $guessed = $false
+        foreach ($w in $q.Words) {
+            if ($w.Length -lt 5 -or [RdBar.RdSearch]::Known($w, $projVocab)) { $kept += $w; continue }
+            $guessed = $true
+            $starts = @(foreach ($v in [RdBar.RdSearch]::Near($w, $projVocab)) { " $v" })
+            $pool = @(foreach ($p in $pool) { foreach ($v in $starts) { if ($p.Line.Contains($v)) { $p; break } } })
+        }
+        if ($guessed) { $found = @(Select-Matching $pool $whole $kept $recent); $near = [bool]$found.Count }
+    }
+    @{ Items = $found; Near = $near }
 }
 
-function Find-ByWords($text) {   # ELISA finds "PR012 ELISA IL-6" ... in the locations marked "Words": true; several words must all appear
-    $words = @((Get-Plain $text) -split '[\s_-]+' | Where-Object { $_ })
-    if (-not $words.Count) { return @() }
-    # short words (IF, WB, IL: 3 letters or less) must stand alone; longer ones may be part of a word
-    $alone = @(foreach ($w in $words) { if ($w.Length -le 3) { [regex]('(?<![a-z0-9])' + [regex]::Escape($w) + '(?![a-z0-9])') } else { '' } })
-    $hits = foreach ($p in $projIndex) {   # a plain loop: this runs at each key typed, on the whole list
-        if (-not $p.Words) { continue }
+# Of $pool, the items whose prepared name has every token of $whole (numbers and codes, exact) and every word typed at the
+# start of one of its words. Order: all words whole first (ELISA before ELISAs), then words found only as a start;
+# within each, the items opened recently (most recent first), then the list's own order.
+function Select-Matching($pool, [string[]]$whole, [string[]]$words, $recent) {
+    $need = [string[]](@(foreach ($t in $whole) { " $t " }) + @(foreach ($w in $words) { " $w" }))
+    $full = [string[]]@(foreach ($w in $words) { " $w " })
+    $byRecent = $recent.Count -gt 0
+    $wholeRecent = New-Object Collections.ArrayList; $wholeOther = New-Object Collections.ArrayList
+    $startRecent = New-Object Collections.ArrayList; $startOther = New-Object Collections.ArrayList
+    foreach ($p in $pool) {   # a plain loop: this runs at each key typed, on the whole list
+        $line = $p.Line; $ok = $true
+        foreach ($t in $need) { if (-not $line.Contains($t)) { $ok = $false; break } }
+        if (-not $ok) { continue }
         $all = $true
-        for ($k = 0; $k -lt $words.Count; $k++) {
-            $in = if ($alone[$k]) { $alone[$k].IsMatch($p.Plain) } else { $p.Plain.Contains($words[$k]) }
-            if (-not $in) { $all = $false; break }
+        foreach ($t in $full) { if (-not $line.Contains($t)) { $all = $false; break } }
+        if ($byRecent -and $recent.ContainsKey("$($p.FullName)|$($p.Name)")) {   # key as Get-RecentKey
+            if ($all) { [void]$wholeRecent.Add($p) } else { [void]$startRecent.Add($p) }
         }
-        if ($all) { $p }
+        elseif ($all) { [void]$wholeOther.Add($p) } else { [void]$startOther.Add($p) }
     }
-    @($hits)   # in name order, like the list
+    if ($byRecent) {
+        $byTime = { $recent["$($_.FullName)|$($_.Name)"] }
+        $wholeRecent = @($wholeRecent | Sort-Object $byTime); $startRecent = @($startRecent | Sort-Object $byTime)
+    }
+    @($wholeRecent) + @($wholeOther) + @($startRecent) + @($startOther)
 }
 
 function Update-FromInput {   # searches what was typed, then sets the mode
-    $S.Pick = $null; $S.FolderPick = $null; $S.Folder = $null; $S.Files = @(); $S.Matches = @{}; $S.FilesLoading = $false; $S.PendingButton = $null; $S.Shown++
-    $q = Get-Query $Box.Text
-    $S.Kind = $q.Kind; $S.Rd = $q.Label; $S.Where = $root
+    $S.Pick = $null; $S.FolderPick = $null; $S.Folder = $null; $S.Files = @(); $S.Matches = @{}; $S.FilesLoading = $false; $S.PendingButton = $null
+    $S.Near = $false; $S.Shown++
+    $q = Read-Search $Box.Text
+    $S.Rd = $q.Label; $S.Where = if ($q.Loc) { $q.Loc.Root } else { 'tous les emplacements' }
     $found = @(); $loading = $false
-    if ($q.Kind -eq 'rd') {
-        $S.Where = $q.Loc.Root
-        if (-not $q.Loc.Files) {
-            $found = @(Find-NumberedFolder $q.Loc $q.Number | Where-Object { $_ })
-            $loading = -not $found.Count -and $projJob   # not in the list, but a new one is being read: look again when it arrives
-        }
-        elseif ($null -eq $projIndex) { $loading = $true; Start-ProjectScan }
-        else {   # PR12: the protocol(s) numbered 12, in any subfolder
-            $found = @($projDocs | Where-Object { $_.Loc -eq $q.Loc.Name -and $_.Number -eq $q.Number } | Sort-Object Enterprise)
-        }
-    }
-    elseif ($q.Kind -in 'project', 'word') {
-        $S.Where = 'tous les emplacements'
-        if (-not $scanSpec.Count) { $S.Rd = $null }   # no location set up: treat like an empty box
-        elseif ($null -eq $projIndex) { $loading = $true; Start-ProjectScan }
-        else {
-            # a code (ALP2) looks among client projects; letters alone (ELISA, AL) also look for that word in every folder name
-            $found = @(if ($q.Kind -eq 'project') { Find-Projects $q })
-            # words too: for letters alone (IF, ELISA), or a code that matched no project (IL-6)
-            if (($null -eq $q.Number -or -not $found.Count) -and $q.Text.Length -ge 2) {
-                $seen = @($found | ForEach-Object FullName)
-                $found = @($found) + @(Find-ByWords $q.Text | Where-Object { $seen -notcontains $_.FullName })
-            }
+    if (-not $q) { }
+    elseif (-not $scanSpec.Count) { $S.Rd = $null }   # no location set up: treat like an empty box
+    elseif ($null -eq $projIndex) { $loading = $true; Start-ProjectScan }
+    else {
+        $result = Find-Items $q
+        $found = @($result.Items); $S.Near = $result.Near
+        # Only the list read in the background is searched (instant). The NAS is never asked while typing: that listed the
+        # whole folder at each key, and froze the bar on a slow network. An exact number or code not in the list: if the list
+        # is over a minute old, a new one is read and the search runs again when it arrives ("Chargement…"), so a folder
+        # created a moment ago is still found.
+        if (-not $found.Count -and ($q.Lead -or $q.Codes.Count)) {
+            if (((Get-Date) - $projStamp).TotalSeconds -ge 60) { Start-ProjectScan }
+            $loading = [bool]$projJob
         }
     }
     $mode = if (-not $S.Rd) { if (-not $Box.Text.Trim() -and @($S.Recents).Count) { 'recent' } else { 'empty' } }
             elseif ($loading) { 'loading' }
-            elseif ($found.Count -gt 1) { 'chooseFolder' }
+            elseif ($found.Count -gt 1 -or ($found.Count -and $S.Near)) { 'chooseFolder' }   # a guess is never opened directly
             elseif ($found.Count -eq 1) { 'one' }
             else { 'none' }
     if ($mode -eq 'chooseFolder') { $S.Pick = @($found | Select-Object -First $projListMax); $S.PickTotal = $found.Count }
@@ -1562,16 +1737,23 @@ $editMenu = New-Menu @(
 
 # ---------------------------------------------------------------- search locations (SearchPaths): folder and document names, read in the background
 # Reading hundreds of folders on the NAS takes seconds, so it is done out of sight; typing then only searches this list.
-$projIndex = $null; $projDocs = @(); $projIndexRoot = $null; $projFail = $false; $projJob = $null; $projStamp = [datetime]::MinValue
+$projIndex = $null; $projDocs = @(); $projKeys = @{}; $projVocab = [string[]]@(); $projIndexRoot = $null; $projFail = $false; $projJob = $null; $projStamp = [datetime]::MinValue
 
-# Every location's folder names (for codes and words) and protocols, read by a background reader. Its result is ready to use:
-# each item has its plain name (for word searches) and the list is sorted, so the window has nothing slow left to do.
+# Every location's folder names and protocols, read by a background reader, and prepared for the search out of sight
+# (see "search"), so that typing has nothing slow left to do. What it gives back:
+#   Items  every folder and protocol, each with Line (its words, numbers and codes), Lead (its own number in a numbered
+#          location: rd#42), LocIndex (the location's place in the settings); in the order results are shown
+#   Index  each code or number -> the items that have it: "RD|rd#42" (a numbered location's own number), "alp#2" (any code)
+#   Words  every distinct word of 4 letters or more, for typing mistakes
+# $search is the RdSearch helper (the same rules as the window), given to the reader rather than looked up by name.
 $readFolderList = {
-    param($spec)
+    param($spec, $search)
+    $at = 0
     $all = @(
         foreach ($line in $spec) {
-            $kind, $words, $name, $prefix, $root = $line -split '\|', 5
-            $words = $words -eq '1'
+            $kind, $name, $prefix, $root = $line -split '\|', 4
+            $locIndex = $at++
+            $lead = if ($prefix) { $search::Plain($prefix) + '#' }   # rd#: then the folder's number
             if ($kind -eq 'files') {   # documents in the location and in each subfolder (A, B ...), grouped by number
                 $groups = @{}
                 $dirs = @($root) + @(try { [IO.Directory]::GetDirectories($root) } catch { Write-Error "$name inaccessible" })
@@ -1582,14 +1764,14 @@ $readFolderList = {
                         $isPdf = $ext -eq '.pdf'; $isWord = $ext -in '.docx', '.docm', '.doc'
                         $base = [IO.Path]::GetFileNameWithoutExtension($f)
                         if (-not ($isPdf -or $isWord) -or $base.StartsWith('~$')) { continue }
-                        $num = $null
-                        if ($prefix -and $base -match ('^' + [regex]::Escape($prefix) + '[\s_-]*0*(\d+)')) { $num = [int]$Matches[1] }
+                        $num = $search::Lead($base, $prefix)   # PR012 ELISA -> 12
                         $key = $dir + '|' + $(if ($null -ne $num) { "#$num" } else { $base.ToLowerInvariant() })
                         $g = $groups[$key]
                         if (-not $g) {
-                            $g = [pscustomobject]@{ Name = $base; FullName = $dir; Code = $false; Words = $words; Loc = $name; Number = $num
+                            $g = [pscustomobject]@{ Name = $base; FullName = $dir; Code = $false; Loc = $name; LocIndex = $locIndex; Number = $num
+                                                    Lead = $(if ($null -ne $num) { $lead + $num })
                                                     Enterprise = $(if ($dir -eq $root) { $name } else { [IO.Path]::GetFileName($dir) })
-                                                    Docs = [pscustomobject]@{ Pdf = $null; Word = $null }; Plain = $null }
+                                                    Docs = [pscustomobject]@{ Pdf = $null; Word = $null }; Line = $null; SortKey = $null }
                             $groups[$key] = $g
                         }
                         $slot = if ($isPdf) { 'Pdf' } else { 'Word' }
@@ -1603,35 +1785,56 @@ $readFolderList = {
             }
             try {
                 foreach ($d in [IO.Directory]::GetDirectories($root)) {
+                    $dName = [IO.Path]::GetFileName($d)
                     if ($kind -eq 'num') {   # numbered location: its folders, labelled with the location's name
-                        [pscustomobject]@{ Name = [IO.Path]::GetFileName($d); FullName = $d; Enterprise = $name; Code = $false; Words = $words; Loc = $name; Plain = $null }
+                        $num = $search::Lead($dName, $prefix)   # RD042 Essai -> 42
+                        [pscustomobject]@{ Name = $dName; FullName = $d; Enterprise = $name; Code = $false; Loc = $name; LocIndex = $locIndex
+                                           Number = $num; Lead = $(if ($null -ne $num) { $lead + $num }); Line = $null; SortKey = $null }
                         continue
                     }
                     try {   # client location: client folder > project folders, labelled with the client's name
                         foreach ($p in [IO.Directory]::GetDirectories($d)) {
-                            [pscustomobject]@{ Name = [IO.Path]::GetFileName($p); FullName = $p; Enterprise = [IO.Path]::GetFileName($d); Code = $true; Words = $words; Plain = $null }
+                            [pscustomobject]@{ Name = [IO.Path]::GetFileName($p); FullName = $p; Enterprise = $dName; Code = $true; Loc = $name; LocIndex = $locIndex
+                                               Lead = $null; Line = $null; SortKey = $null }
                         }
                     } catch { }   # a client folder we may not open: skip it
                 }
             } catch { Write-Error "$name inaccessible" }
         }
     )
-    # ready to search: plain names (as Get-Plain), sorted by name, so the window only has to keep the list
-    foreach ($x in $all) { $x.Plain = "$($x.Name)".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD) -replace '\p{Mn}', '' }
-    $all | Sort-Object Name
+    foreach ($x in $all) {
+        # its words, numbers and codes; a client project also by its client's name (alpha finds ALPHA's projects)
+        $x.Line = $search::Line($x.Name) + $(if ($x.Code) { $search::Line($x.Enterprise).Substring(1) })
+        $x.SortKey = $search::SortKey($x.Name)
+    }
+    $items = @($all | Sort-Object LocIndex, SortKey, Enterprise)
+    $index = @{}
+    foreach ($x in $items) {   # in the order shown, so each code's items are too
+        $keys = @(if ($x.Lead) { "$($x.Loc)|$($x.Lead)" }) + @(foreach ($t in $x.Line.Split(' ')) { if ($t.IndexOf('#') -gt 0) { $t } })
+        foreach ($k in $keys) {
+            $l = $index[$k]
+            if (-not $l) { $l = $index[$k] = New-Object Collections.ArrayList }
+            if (-not $l.Count -or -not [object]::ReferenceEquals($l[$l.Count - 1], $x)) { [void]$l.Add($x) }   # once, even if named twice
+        }
+    }
+    [pscustomobject]@{ Items = $items; Index = $index; Words = $search::Vocabulary([string[]]@(foreach ($x in $items) { $x.Line })) }
 }
 
 function Start-ProjectScan {   # reads the list again, out of sight (not twice at once)
     if (-not $scanSpec.Count -or $projJob) { return }
-    $script:projJob = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec } 'Complete-ProjectScan' $scanKey -Now   # a search may be waiting
+    $script:projJob = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec; search = [RdBar.RdSearch] } 'Complete-ProjectScan' $scanKey -Now   # a search may be waiting
 }
 
 function Complete-ProjectScan($job, $found) {   # the list has been read
     $script:projJob = $null
     if ($job.Tag -ne $scanKey) { return Start-ProjectScan }   # the search locations changed meanwhile: read the new ones instead
-    $script:projFail = $job.Failed -and -not $found.Count   # location unreachable
-    $script:projIndex = $found
-    $script:projDocs = @(foreach ($p in $found) { if ($p.Docs) { $p } })   # protocols, kept apart: searched by number, and for recent squares
+    $list = @($found)[0]
+    $items = @(if ($list) { $list.Items })
+    $script:projFail = $job.Failed -and -not $items.Count   # location unreachable
+    $script:projIndex = $items
+    $script:projKeys = if ($list -and $list.Index) { $list.Index } else { @{} }
+    $script:projVocab = [string[]]@(if ($list) { $list.Words })
+    $script:projDocs = @(foreach ($p in $items) { if ($p.Docs) { $p } })   # protocols, kept apart for recent squares
     $script:projIndexRoot = $job.Tag
     $script:projStamp = Get-Date
     if ($S.Visible -and $S.Mode -eq 'loading') { Update-FromInput }   # someone was waiting for the list
@@ -1639,21 +1842,11 @@ function Complete-ProjectScan($job, $found) {   # the list has been read
 }
 
 function Update-ProjectIndex {   # on opening the bar: forget the list if the location changed, refresh it if older than a minute
-    if ($scanKey -ne $projIndexRoot) { $script:projIndex = $null; $script:projDocs = @(); $script:projIndexRoot = $scanKey; $script:projStamp = [datetime]::MinValue }
+    if ($scanKey -ne $projIndexRoot) { $script:projIndex = $null; $script:projDocs = @(); $script:projKeys = @{}; $script:projVocab = [string[]]@(); $script:projIndexRoot = $scanKey; $script:projStamp = [datetime]::MinValue }
     if ($scanSpec.Count -and ((Get-Date) - $projStamp).TotalSeconds -gt 60) { Start-ProjectScan }
 }
 
-# ALP2 matches ALP2, ALP002, ALP-002, "Essai ALP002"; not XALP002 or ALP0021.
-# Letters alone match every code starting with them: AL finds ALP001, ALP002, ALB003 ... sorted by code, then number.
-function Find-Projects($q) {
-    $start = '(?<![a-z])' + [regex]::Escape($q.Letters)
-    $any = $start + '([a-z]{0,6})[\s_-]*(\d+)'   # a code starting with the letters: rest of its letters, then its number
-    $rx = if ($null -eq $q.Number) { $any } else { $start + '[\s_-]*0*' + $q.Number + '(?!\d)' }
-    $hits = foreach ($p in $projIndex) { if ($p.Code -and $p.Name -match $rx) { $p } }   # a plain loop: fast on a long list
-    @($hits | Sort-Object @{ Expression = { [regex]::Match($_.Name, $any, 'IgnoreCase').Groups[1].Value } },
-                    @{ Expression = { [long][regex]::Match($_.Name, $any, 'IgnoreCase').Groups[2].Value } }, Name)
-}
-$projListMax = 30   # longest list of folders; beyond that, the person is asked to type the number
+$projListMax = 30   # longest list of folders; beyond that, the person is asked for another word or a number
 $pickRows = 8       # lines of a list shown at once (the bar would not fit on screen otherwise)
 
 # ---------------------------------------------------------------- actions

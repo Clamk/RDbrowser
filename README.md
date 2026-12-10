@@ -18,10 +18,14 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 
 | Type | Finds |
 |---|---|
-| `7`, `RD7` | RD folder 7 |
+| `7`, `RD7`, `rd 007` | RD folder 7 (only RD007, never RD070: numbers are exact) |
 | `PR12` | Protocol 12 (PDF / Word) |
-| `ALP2`, `AL` | Client project ALP002 / all codes starting with AL |
-| `ELISA` | Names containing the word |
+| `ALP2`, `ALP-002`, `IL-6` | That exact code, in every location |
+| `elisa`, `lyse cell`, `alpha` | Names with all these words, each from its start (`lyse` finds "Lyse", not "Analyse"), in every location; a client's name finds its projects |
+| `pr12 elisa`, `essai 42` | A number or code with words: both must be in the name |
+| `stabilte` | Nothing exact: names one typing mistake away, labelled "résultats approchants" (words of 5 letters or more) |
+
+One result opens at once (never a guess). Several are listed: recently opened items first, then whole words before word starts, then by location and name. How it works: the "search" section near the top of `RD_Bar.ps1`.
 
 - **Folder found:** on the left, shortcut cards for the files that exist (Ctrl+D/M/S/R); on the right, its other files. ↓ goes from the Dossier card to the other cards, then to the files; Entrée opens what is highlighted (the folder, at first). A key with nothing to open makes the box blink.
 - **Protocol:** Ctrl+P = PDF, Ctrl+W = Word (or ↓ then Entrée for the Word).
@@ -45,7 +49,7 @@ Stocks = D:\A_DEFINIR\Stocks | Icon=carton
 Sections:
 
 - **[Settings]:** `Hotkey`, the default shortcut. Each person can choose their own with the keyboard button.
-- **[SearchPaths]:** `Name = folder` (`..` = the folder above RD Browser; empty = not used yet). Options: `Prefix=RD` (numbered folders: RD, PR; none = client folders), `Words` (word search), `Files` (PDF/Word protocols, subfolders included). The first location with a prefix receives numbers typed alone.
+- **[SearchPaths]:** `Name = folder` (`..` = the folder above RD Browser; empty = not used yet). Options: `Prefix=RD` (numbered folders: RD, PR; none = client folders), `Files` (PDF/Word protocols, subfolders included). The first location with a prefix receives numbers typed alone. (The former option `Words` is no longer needed and is ignored: words are searched everywhere.)
 - **[QuickLinks]:** `Name = file, folder or web address` (Alt+1–6, in order; empty = hidden). Option `Icon`: dossier, document, tableau, calculatrice, web, carton, rein, cellule, horloge, calendrier, fiole, microscope, thermometre, congelateur, pipette, tube, seringue, planning, liste, equipe.
 - **[Buttons]** (shortcut cards): `Name = folder`, `file` or `none`. Options: `Pattern` (text in the file name; capitals, spaces, `_` and `-` are ignored), `Extensions` (separated by spaces: `.docx .pdf`), `Shortcut` (letter used with Ctrl).
 

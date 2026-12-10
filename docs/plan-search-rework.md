@@ -1,6 +1,6 @@
 # Plan: one search for every location
 
-Status: **proposal, waiting for approval.** Nothing in `RD_Bar.ps1` changes until it is approved.
+Status: **approved on 2026-12-10; built and checked here (PowerShell 7), not yet tried on Windows.** See "Result" at the end. Answers to the questions at the end: yes (client names are searched), yes (a number among words is exact, anywhere), and the test searches are built from common lab naming patterns (see "Checks").
 
 ## Why
 
@@ -84,12 +84,13 @@ One-letter words are ignored (`elisa w` shows the same as `elisa` until the seco
 Results are ranked in groups, best first. This is the method used by the search boxes of VS Code, Alfred and similar tools: exact before beginning, beginning before approximate.
 
 1. **Exact code or number** (`RD42`, `ALP2`, `PR12`). If there are any, they are the only results: `RD42` opens RD042 directly, as today.
-2. **Codes starting with the letters typed** (`al` → ALB003, ALP002, ALP010), sorted by code, then number (as today).
-3. **Every word typed is a whole word** in the name (`elisa` → "ELISA IL-6").
-4. **Every word typed starts a word** in the name (`stab` → "stabilité").
-5. **Approximate** (only if groups 1 to 4 found nothing): see "Typos".
+2. **Every word typed is a whole word** in the name (`elisa` → "ELISA IL-6"; `alp` → ALP002, ALP010).
+3. **Every word typed starts a word** in the name (`stab` → "stabilité"; `al` → ALB003, ALP002, ALP010).
+4. **Approximate** (only if groups 1 to 3 found nothing): see "Typos".
 
-Within a group: items you opened recently first, then the locations in the INI's order, then by name (protocols by subfolder, as today). As today:
+Within a group: items you opened recently first, then the locations in the INI's order, then by name in natural order (RD7 before RD42 before RD123, whatever the zeros). Protocols with the same number stay ordered by subfolder, as today.
+
+*Change while building:* a separate group for "codes starting with the letters" turned out to be unneeded. A code like ALP002 is also split into `alp` and `2`, so `al` finds it as a word start, and the natural order sorts codes by letters then number. As today:
 
 - One result opens directly.
 - Several results are listed, 30 at most.
@@ -151,7 +152,8 @@ The prefix/number rule, written today in three places (the reader, `Find-Numbere
 Before any change to the search, `tests/Check-RDBar.ps1` gets:
 
 - **An expected-results table:** today's 12 search checks, plus every example above. Some of today's expectations change on purpose (`elisa`, `lys`); the old and new answers are both written in the check, so the difference is visible.
-- **Old versus new on 3,000 names:** every number and code search must give the same result as today.
+- **Test names built from common lab naming patterns** (no real list was given): accents (`stabilité`), a word containing another (`Analyse` / `lyse`), dates and versions (`Culture 2024-03 v2`), short abbreviations (`WB anti-GFP`), `_` and `-` as separators (`PR004_Extraction-ARN`, `BET-004`), plurals and swapped letters as typos (`essais`, `wesetrn`).
+- **Old versus new on 3,000 names:** every number and code search must give the same result as today. Done once while building (the old code is removed afterwards), not kept as a check.
 - **Typos:** found when nothing else is; never when an exact or start match exists; never for words under 5 letters.
 - **Settings:** an INI with `Words` loads with no warning.
 - **Speed:** per key, with and without narrowing; preparing the list; the window stays free (under 20 ms) when a new list arrives.
@@ -180,3 +182,13 @@ Then the usual review-and-fix rounds, and a test on your Windows PC, with a link
 1. **Client name as a search word.** Should `alpha` list all the projects of client ALPHA (and `alpha essai` narrow them)? I recommend yes. Protocol subfolders (A, B) would not be searchable as words.
 2. **A number among words is exact, anywhere.** `essai 42` would find RD042 Essai, and also a client project named "Essai 42". Only digits **alone** are RD-only. Is that right?
 3. **Ten real searches.** About ten things you or colleagues typically type, with what you expect to find. A rough count of folders (RD, client projects, protocols) would also help me measure the speed on a list of the right size.
+
+## Result (2026-12-10)
+
+- **Checks:** `tests/Check-RDBar.ps1` now has 94 checks, all passing (1 skipped: Windows PowerShell 5.1 only). That includes 49 search cases, each with what the old search found when it differs.
+- **Old versus new:** on the test folders, the "before" answers in the checks were confirmed by running the old search. On 3,000 names, all 121 number and code searches gave the same result.
+- **Speed (PowerShell 7, 3,000 names):** word search about 4–5 ms per key (today about 4 ms, though it only searched Protocoles); number or code 0.5 ms; with a typing mistake about 8 ms; preparing the list about 0.4 s out of sight. When the list arrives, the window is busy about 6–12 ms.
+- **Narrowing (step 6) not added:** the full search is already fast enough. To reconsider only if Windows PowerShell 5.1 turns out slow.
+- **Code:** `Get-Query`, `Find-NumberedFolder`, `Find-Projects`, `Find-ByWords` and `Get-Plain` are replaced by `Read-Search`, `Find-Items` and `Select-Matching`. The rules for names and typing mistakes are in C# (`$searchCode`), compiled with the file picker.
+- **Windows PowerShell 5.1:** it compiles C# 5 with the basic libraries only. A first version used `HashSet` (in System.Core), which would have stopped the bar from starting on Windows; it was replaced, and a check now compiles the rules as C# 5 and refuses System.Core types.
+- **Still to do:** a try on Windows (start-up, typing, the result lists and their messages).

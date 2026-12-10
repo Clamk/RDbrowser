@@ -26,13 +26,13 @@ $bad = @(foreach ($x in $xamls) { try { [void][xml]$x.Groups[1].Value } catch { 
 Add-Result 'Window layouts are well-formed' ($xamls.Count -ge 3 -and -not $bad.Count) "$($xamls.Count) layouts$(if ($bad) { ': ' + $bad[0] })"
 
 # ---------------------------------------------------------------- load the parts that do not need a window
-$functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Config', 'Get-Query', 'Find-NumberedFolder', 'Find-Files',
+$functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Config', 'Read-Search', 'Find-Items', 'Select-Matching', 'Find-Files',
              'Get-FileType', 'Get-FileIcon', 'Get-FolderFiles', 'Start-Reading', 'Complete-Reading', 'Receive-Readings', 'Start-ProjectScan',
-             'Complete-ProjectScan', 'Find-Projects', 'Get-Plain', 'Find-ByWords', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
+             'Complete-ProjectScan', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
              'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons', 'Get-ButtonsText',
              'Get-ButtonIndex', 'Open-AppFiles', 'Invoke-Escape',
              'Invoke-Enter', 'Move-Sel', 'Get-CardStops', 'Get-Live', 'Get-Count'
-$variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'typeOf', 'cardTints', 'recentMinis'
+$variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'typeOf', 'cardTints', 'recentMinis', 'searchCode', 'projListMax'
 $missing = New-Object Collections.ArrayList; [void]$missing.AddRange($functions); [void]$missing.AddRange(@($variables | ForEach-Object { "`$$_" }))
 foreach ($st in $ast.EndBlock.Statements) {
     $name = if ($st -is [Management.Automation.Language.FunctionDefinitionAst]) { $st.Name }
@@ -41,6 +41,16 @@ foreach ($st in $ast.EndBlock.Statements) {
 }
 Add-Result 'All checked parts found in RD_Bar.ps1' (-not $missing.Count) $(if ($missing.Count) { 'missing: ' + ($missing -join ', ') } else { "$($functions.Count) functions, $($variables.Count) values" })
 if ($missing.Count) { Show-Results; exit 1 }
+try { Add-Type -TypeDefinition $searchCode; $compiled = $true } catch { $compiled = $_.Exception.Message }
+Add-Result 'Search rules (C#) compile' ($compiled -eq $true) $(if ($compiled -eq $true) { 'RdSearch ready' } else { $compiled })
+if ($compiled -ne $true) { Show-Results; exit 1 }
+# Windows PowerShell 5.1 compiles C# 5 only, with the basic libraries (no System.Core: no HashSet, no Linq)
+$old = try { Add-Type -TypeDefinition ($searchCode -replace 'namespace RdBar', 'namespace RdBarCheck5') -CompilerOptions '-langversion:5'; $true } catch { $false }
+$core = [regex]::Matches(($searchCode -replace '//.*'), '\b(HashSet|Linq|Enumerable|SortedSet)\b') | ForEach-Object Value
+Add-Result 'Search rules compile on Windows PowerShell 5.1 too' ($old -and -not $core) "C# 5: $old$(if ($core) { '; needs System.Core: ' + ($core -join ', ') })"
+# the real search update, under another name (Update-FromInput itself is replaced by a stand-in below)
+$real = $ast.Find({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Update-FromInput' }, $false)
+. ([scriptblock]::Create('function Test-Search ' + $real.Body.Extent.Text))
 
 # what the bar has around these parts, replaced by quiet stand-ins
 function Render { $script:rendered = $true }
@@ -74,15 +84,17 @@ function New-Dir($path) { $null = New-Item -ItemType Directory -Force (Get-TmpPa
 function New-File($path) { $null = New-Item -ItemType File -Force (Get-TmpPath $path) }
 try {
     New-Dir 'nas/RD_Browser'; New-Dir 'pc'
-    foreach ($d in 'RD007', 'RD042 Essai stabilité', 'RD123 ELISA IL-6', 'RD200 Lille') { New-Dir "nas/$d" }
+    # names in the habits of a lab: accents, a word inside another (Analyse / lyse), dates and versions, short abbreviations
+    foreach ($d in 'RD007', 'RD042 Essai stabilité', 'RD123 ELISA IL-6', 'RD200 Lille', 'RD300 Analyse PCR', 'RD301 Culture 2024-03 v2', 'RD302 WB anti-GFP') { New-Dir "nas/$d" }
     New-File 'nas/RD042 Essai stabilité/RD042 Manip v2.xlsx'
     New-File 'nas/RD042 Essai stabilité/RD042 Manip v1.xlsx'
     New-File 'nas/RD042 Essai stabilité/Study plan RD042.docx'
     New-File 'nas/RD042 Essai stabilité/~$RD042 Manip v2.xlsx'
     New-File 'nas/RD042 Essai stabilité/notes.txt'
     New-File 'nas/RD007/RD007_manip.xlsm'
-    foreach ($d in 'ALPHA\ALP002 Essai', 'ALPHA\ALP010 Suite', 'ALPHA\ALB003 Autre', 'BETA\BET001 Premier') { New-Dir "clients/$($d -replace '\\', '/')" }
+    foreach ($d in 'ALPHA\ALP002 Essai', 'ALPHA\ALP010 Suite', 'ALPHA\ALB003 Autre', 'BETA\BET001 Premier', 'BETA\BET-004 Dosage protéines') { New-Dir "clients/$($d -replace '\\', '/')" }
     New-File 'protocoles/A/PR012 ELISA.pdf'; New-File 'protocoles/A/PR012 ELISA.docx'; New-File 'protocoles/B/PR012 Western.pdf'; New-File 'protocoles/PR003 Lyse stabilité.docx'
+    New-File 'protocoles/PR004_Extraction-ARN.docx'
     $ini = (Get-Content -LiteralPath (Join-Path $repo 'RD_Browser.ini') -Raw -Encoding UTF8) `
         -replace '(?m)^Protocoles\s*=\s*\|', 'Protocoles = ../../protocoles |' -replace '(?m)^Clients\s*=\s*$', 'Clients    = ../../clients'   # / works on every system
     [IO.File]::WriteAllText((Get-TmpPath 'nas/RD_Browser/RD_Browser.ini'), $ini, (New-Object Text.UTF8Encoding($true)))
@@ -93,6 +105,8 @@ try {
     $parsed = ConvertFrom-Settings (Get-SettingsText ([IO.File]::ReadAllBytes((Join-Path $repo 'RD_Browser.ini'))))
     Add-Result 'RD_Browser.ini reads without warnings' (-not $parsed.Warnings.Count -and $parsed.Buttons.Count -eq 6 -and $parsed.SearchPaths.Count -eq 3) `
         "$($parsed.SearchPaths.Count) locations, $($parsed.QuickLinks.Count) links, $($parsed.Buttons.Count) buttons$(if ($parsed.Warnings) { '; ' + ($parsed.Warnings -join ' ; ') })"
+    $old = ConvertFrom-Settings "[SearchPaths]`nProtocoles = x | Prefix=PR | Words | Files"
+    Add-Result 'Former option Words: still accepted, no warning' (-not $old.Warnings.Count -and $old.SearchPaths.Count -eq 1) "$(if ($old.Warnings) { $old.Warnings -join ' ; ' } else { 'no warning' })"
     $broken = ConvertFrom-Settings "[Buttons]`nManip = file | Patern=manip`nDossier = folder`n[Colours]`nx = 1"
     Add-Result 'A wrong line is named, the rest still loads' ($broken.Warnings.Count -eq 2 -and $broken.Buttons.Count -eq 2) ($broken.Warnings -join ' ; ')
     if ($PSVersionTable.PSVersion.Major -le 5) {   # "ANSI" is the PC's own code page: only meaningful in Windows PowerShell, which the bar uses
@@ -197,35 +211,66 @@ try {
 
     # ---------------------------------------------------------------- 4. folder list and searches
     Start-ProjectScan; Wait-Readings
-    $sorted = (@($projIndex | ForEach-Object Name) -join '|') -eq (@($projIndex | ForEach-Object Name | Sort-Object) -join '|')
-    $plainOk = @($projIndex | Where-Object { $_.Plain -ne (Get-Plain $_.Name) }).Count -eq 0
-    Add-Result 'Folder list arrives sorted, plain names ready' ($projIndex.Count -eq 12 -and $sorted -and $plainOk -and $projDocs.Count -eq 3) "$($projIndex.Count) items ($($projDocs.Count) protocols); sorted: $sorted; plain names: $plainOk"
+    $order = @($projIndex | ForEach-Object { '{0:D2} {1}' -f $_.LocIndex, $_.SortKey })
+    $sorted = ($order -join '|') -eq (@($order | Sort-Object) -join '|')
+    $ready = @($projIndex | Where-Object { $_.Line -ne [RdBar.RdSearch]::Line($_.Name) + $(if ($_.Code) { [RdBar.RdSearch]::Line($_.Enterprise).Substring(1) }) }).Count -eq 0
+    Add-Result 'Folder list arrives sorted, names prepared' ($projIndex.Count -eq 17 -and $sorted -and $ready -and $projDocs.Count -eq 4 -and $projVocab.Count -gt 10) `
+        "$($projIndex.Count) items ($($projDocs.Count) protocols); in order: $sorted; prepared: $ready; $($projVocab.Count) words for typing mistakes"
     $projJob = $null
-    Complete-ProjectScan @{ Tag = 'the former locations'; Failed = $false } @([pscustomobject]@{ Name = 'OLD' })
+    Complete-ProjectScan @{ Tag = 'the former locations'; Failed = $false } @([pscustomobject]@{ Items = @([pscustomobject]@{ Name = 'OLD' }); Index = @{}; Words = @() })
     $dropped = -not @($projIndex | Where-Object Name -eq 'OLD').Count -and $projJob
     Wait-Readings
-    Add-Result 'A list of former locations is dropped and read again' ($dropped -and $projIndex.Count -eq 12) "dropped and read again: $([bool]$dropped); list now: $($projIndex.Count) items"
-    Add-Result 'Plain names drop accents' ((Get-Plain 'Stabilité ÉLISA') -eq 'stabilite elisa') (Get-Plain 'Stabilité ÉLISA')
+    Add-Result 'A list of former locations is dropped and read again' ($dropped -and $projIndex.Count -eq 17) "dropped and read again: $([bool]$dropped); list now: $($projIndex.Count) items"
+    $plain = [RdBar.RdSearch]::Plain('Stabilité ÉLISA Cœur')
+    $line = [RdBar.RdSearch]::Line('RD042 Essai stabilité, IL-6 2024-03')
+    Add-Result 'Names: no accents, split into words, numbers and codes' ($plain -eq 'stabilite elisa coeur' -and $line -eq ' rd 42 rd#42 essai stabilite il 6 il#6 2024 3 ') "$plain;$line"
 
     $projStamp = Get-Date   # the list is fresh: a search never starts a new reading here
-    function Find-Text($text) {
-        $q = Get-Query $text
-        $hits = switch ($q.Kind) {
-            'rd'      { if ($q.Loc.Files) { @($projDocs | Where-Object { $_.Loc -eq $q.Loc.Name -and $_.Number -eq $q.Number } | Sort-Object Enterprise) } else { @(Find-NumberedFolder $q.Loc $q.Number) } }
-            'project' { @(Find-Projects $q) + @(if ($null -eq $q.Number) { Find-ByWords $q.Text }) }
-            'word'    { @(Find-ByWords $q.Text) }
-        }
-        (@($hits | Where-Object { $_ } | ForEach-Object { "$($_.Name)$(if ($_.Docs) { ' (' + $_.Enterprise + ')' })" }) -join ', ')
+    function Find-Text($text) {   # what the search finds, as "name (subfolder of a protocol)", and ~ in front for guesses
+        $q = Read-Search $text
+        if (-not $q) { return '' }
+        $r = Find-Items $q
+        $(if ($r.Near) { '~ ' }) + (@($r.Items | ForEach-Object { "$($_.Name)$(if ($_.Docs) { ' (' + $_.Enterprise + ')' })" }) -join ', ')
     }
+    # what was typed, what must be found (in that order), and, when it changed on purpose, what was found before
     foreach ($case in @(
-            @('42', 'RD042 Essai stabilité'), @('rd 7', 'RD007'), @('RD4', ''), @('ALP2', 'ALP002 Essai'), @('AL', 'ALB003 Autre, ALP002 Essai, ALP010 Suite'),
+            # numbers and codes: exact, as before (RD4 is RD004, never RD042)
+            @('42', 'RD042 Essai stabilité'), @('rd 7', 'RD007'), @('RD4', ''), @('ALP2', 'ALP002 Essai'), @('alp-002', 'ALP002 Essai'),
             @('PR12', 'PR012 ELISA (A), PR012 Western (B)'), @('pr3', 'PR003 Lyse stabilité (Protocoles)'),
-            # words: only in locations marked Words (here Protocoles); 3 letters or less must stand alone
-            @('elisa', 'PR012 ELISA (A)'), @('stabilite', 'PR003 Lyse stabilité (Protocoles)'), @('lyse', 'PR003 Lyse stabilité (Protocoles)'),
-            @('lys', ''), @('elisa western', ''))) {
+            @('pr4', 'PR004_Extraction-ARN (Protocoles)'), @('bet4', 'BET-004 Dosage protéines'),
+            @('il6', 'RD123 ELISA IL-6', 'nothing'), @('IL-6', 'RD123 ELISA IL-6', 'nothing'), @('v2', 'RD301 Culture 2024-03 v2', 'nothing'),
+            # nothing yet: one letter, a location's prefix alone (on its way to a number)
+            @('e', ''), @('rd', ''), @('PR', ''),
+            # a number with words: the number exact, the words anywhere in its name
+            @('pr12 elisa', 'PR012 ELISA (A)', 'nothing'), @('rd42 essai', 'RD042 Essai stabilité', 'nothing'), @('alp2 essai', 'ALP002 Essai', 'nothing'),
+            @('essai 42', 'RD042 Essai stabilité', 'nothing'), @('alp 2', 'ALP002 Essai'), @('alp 1', ''), @('culture 2024', 'RD301 Culture 2024-03 v2', 'nothing'),
+            # letters: codes and words starting with them; whole words first
+            @('AL', 'ALB003 Autre, ALP002 Essai, ALP010 Suite'), @('alp', 'ALP002 Essai, ALP010 Suite, ALB003 Autre', 'ALP002 Essai, ALP010 Suite'),
+            @('alpha', 'ALB003 Autre, ALP002 Essai, ALP010 Suite', 'nothing'), @('beta', 'BET001 Premier, BET-004 Dosage protéines', 'nothing'),
+            # words: in every location, from the start of a word, all of them
+            @('elisa', 'RD123 ELISA IL-6, PR012 ELISA (A)', 'PR012 ELISA (A)'), @('essai', 'RD042 Essai stabilité, ALP002 Essai', 'nothing'),
+            @('stabilite', 'RD042 Essai stabilité, PR003 Lyse stabilité (Protocoles)', 'PR003 Lyse stabilité (Protocoles)'),
+            @('stab', 'RD042 Essai stabilité, PR003 Lyse stabilité (Protocoles)', 'PR003 Lyse stabilité (Protocoles)'),
+            @('lyse', 'PR003 Lyse stabilité (Protocoles)'), @('lys', 'PR003 Lyse stabilité (Protocoles)', 'nothing'), @('analyse', 'RD300 Analyse PCR', 'nothing'),
+            @('wb', 'RD302 WB anti-GFP', 'nothing'), @('anti gfp', 'RD302 WB anti-GFP', 'nothing'), @('extraction arn', 'PR004_Extraction-ARN (Protocoles)'),
+            @('elisa w', 'RD123 ELISA IL-6, PR012 ELISA (A)', 'nothing'), @('elisa western', ''), @('proteine', 'BET-004 Dosage protéines', 'nothing'),
+            # typing mistakes (~): only when nothing else is found, only for words of 5 letters or more
+            @('stabilte', '~ RD042 Essai stabilité, PR003 Lyse stabilité (Protocoles)', 'nothing'), @('essai stabilte', '~ RD042 Essai stabilité', 'nothing'),
+            @('wesetrn', '~ PR012 Western (B)', 'nothing'), @('essais', '~ RD042 Essai stabilité, ALP002 Essai', 'nothing'), @('dosgae', '~ BET-004 Dosage protéines', 'nothing'),
+            @('pr12 elsia', '~ PR012 ELISA (A)', 'nothing'), @('elsa', ''), @('xyzzy', ''))) {
         $got = Find-Text $case[0]
-        Add-Result "Search « $($case[0]) »" ($got -eq $case[1]) $(if ($got) { $got } else { '(nothing)' })
+        $was = if ($case.Count -gt 2) { "; before: $($case[2])" }
+        Add-Result "Search « $($case[0]) »" ($got -eq $case[1]) "$(if ($got) { $got } else { '(nothing)' })$was"
     }
+    # what the bar does with the results: one opens at once, a guess never does, a number not found is "introuvable"
+    $Box = [pscustomobject]@{ Text = '' }; $S.Recents = @(); $S.Restore = $null
+    $modes = @(foreach ($t in 'rd42', 'elisa', 'dosgae', 'RD4', 'rd') { $Box.Text = $t; $shownAgain = $null; Test-Search; $(if ($shownAgain) { 'opened' } else { $S.Mode }) + $(if ($S.Rd) { " ($($S.Rd))" }) }) -join '; '
+    Add-Result 'Results: one opens, guesses listed, number not found' ($modes -eq 'opened (RD042); chooseFolder (elisa); chooseFolder (dosgae); none (RD004); empty') $modes
+    # items opened recently come first among results of the same kind
+    $S.Recents = @([pscustomobject]@{ Key = "$((Get-TmpPath 'protocoles/A'))|PR012 ELISA" })
+    $first = (Find-Text 'elisa') -split ', ' | Select-Object -First 1
+    $S.Recents = @()
+    Add-Result 'A recent item comes first' ($first -eq 'PR012 ELISA (A)') "elisa, with PR012 ELISA opened recently: $first first"
 
     # ---------------------------------------------------------------- 5. recent-item squares and button letters
     $key = (Get-TmpPath 'nas/RD042 Essai stabilité') + '|RD042 Essai stabilité'
@@ -287,20 +332,24 @@ try {
 
     # ---------------------------------------------------------------- 6. speed, with a long list ($Names folders)
     foreach ($n in 1..$Names) { New-Dir ("big/RD{0:D4} {1}" -f $n, @('Essai stabilité', 'ELISA IL-6', 'Western blot', 'Lyse cellulaire')[$n % 4]) }
-    $scanSpec = @("num|1|Big|RD|$(Get-TmpPath 'big')"); $scanKey = $scanSpec[0]
+    $scanSpec = @("num|Big|RD|$(Get-TmpPath 'big')"); $scanKey = $scanSpec[0]
+    $locations = @([pscustomobject]@{ Name = 'Big'; Prefix = 'RD'; Root = (Get-TmpPath 'big'); Files = $false })
     $t = [Diagnostics.Stopwatch]::StartNew()
-    $big = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec } 'Complete-Test' $scanKey
+    $big = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec; search = [RdBar.RdSearch] } 'Complete-Test' $scanKey
     [void]$big.Handle.AsyncWaitHandle.WaitOne()
     $outOfSight = [math]::Round($t.Elapsed.TotalMilliseconds)
     $readings.Remove($big); $out = @($big.PS.EndInvoke($big.Handle)); $big.PS.Dispose()
     $ms = Get-Ms { Complete-ProjectScan $big $out }
     Add-Result "Folder list of $Names arrives: time the window is busy" ($ms -lt 100 -and $projIndex.Count -eq $Names) "$ms ms on the window (reading and preparing out of sight: $outOfSight ms)"
-    $words = @('e', 'el', 'eli', 'elis', 'elisa')
-    $ms = Get-Ms { foreach ($w in $words) { Find-ByWords $w } }
-    Add-Result 'Word search, per key typed' (($ms / $words.Count) -lt 50) "$([math]::Round($ms / $words.Count, 1)) ms per key (typing ELISA)"
-    $loc = [pscustomobject]@{ Name = 'Big'; Prefix = 'RD' }
-    $ms = Get-Ms { foreach ($k in 1..5) { Find-NumberedFolder $loc 2999 } }
-    Add-Result 'Number search, per key typed' (($ms / 5) -lt 50) "$([math]::Round($ms / 5, 1)) ms per key (near the end of the list)"
+    $words = @('el', 'eli', 'elis', 'elisa', 'elisa il')
+    $ms = Get-Ms { foreach ($w in $words) { $null = Find-Items (Read-Search $w) } }
+    Add-Result 'Word search, per key typed' (($ms / $words.Count) -lt 50) "$([math]::Round($ms / $words.Count, 1)) ms per key (typing ELISA IL)"
+    $ms = Get-Ms { foreach ($k in 1..5) { $null = Find-Items (Read-Search 'rd2999') } }
+    $hit = @((Find-Items (Read-Search 'rd2999')).Items).Name
+    Add-Result 'Number search, per key typed' (($ms / 5) -lt 50 -and $hit -like 'RD2999 *') "$([math]::Round($ms / 5, 1)) ms per key (near the end of the list: $hit)"
+    $ms = Get-Ms { foreach ($w in 'stabilte', 'cellulaier', 'wesetrn') { $null = Find-Items (Read-Search $w) } }
+    $guess = (Find-Items (Read-Search 'cellulaier')).Near
+    Add-Result 'Typing mistake, per key typed' (($ms / 3) -lt 50 -and $guess) "$([math]::Round($ms / 3, 1)) ms per key (stabilte, cellulaier, wesetrn: found anyway: $guess)"
     foreach ($n in 1..200) { New-File ("wide/RD0042 file{0} {1}" -f $n, @('Manip.xlsx', 'Study plan.docx', 'data.csv', 'photo.png', 'Rapport final.pdf')[$n % 5]) }
     $wide = @(([IO.DirectoryInfo](Get-TmpPath 'wide')).GetFiles())
     $ms = Get-Ms { foreach ($k in 1..10) { $recentMinis.Clear(); $null = Complete-RecentScan @{ Tag = 'wide' } $wide } }
