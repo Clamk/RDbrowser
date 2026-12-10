@@ -1,0 +1,321 @@
+﻿# Checks RD_Bar.ps1 before a release, without the NAS and without changing anything on this PC.
+# Run it from anywhere:   powershell -NoProfile -ExecutionPolicy Bypass -File tests\Check-RDBar.ps1
+# (or pwsh). It builds sample folders in a temporary folder, deletes them at the end, and prints one line per check.
+# What it cannot check: the window itself (layout, colours, clicks). That still needs a try on one Windows PC.
+param([string]$Script = (Join-Path $PSScriptRoot '..\RD_Bar.ps1'), [int]$Names = 3000)
+
+$results = New-Object Collections.ArrayList
+function Add-Result($check, $ok, $detail) {   # $ok: $true, $false, or 'skip'
+    [void]$results.Add([pscustomobject]@{ Check = $check; Result = $(if ("$ok" -eq 'skip') { 'SKIP' } elseif ($ok) { 'PASS' } else { 'FAIL' }); Detail = $detail })
+}
+function Show-Results { $results | Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host }
+function Get-Ms([scriptblock]$block) { $t = [Diagnostics.Stopwatch]::StartNew(); $null = & $block; [math]::Round($t.Elapsed.TotalMilliseconds, 1) }
+
+$Script = (Resolve-Path $Script).Path
+$repo = Split-Path $Script
+
+# ---------------------------------------------------------------- 1. typing mistakes and window layouts
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$errors)
+Add-Result 'Syntax (no typing mistakes)' (-not $errors) $(if ($errors) { "line $($errors[0].Extent.StartLineNumber): $($errors[0].Message)" } else { 'RD_Bar.ps1 reads cleanly' })
+if ($errors) { Show-Results; exit 1 }
+
+$source = [IO.File]::ReadAllText($Script)
+$xamls = [regex]::Matches($source, "(?s)XamlReader\]::Parse\(@'\r?\n(.*?)\r?\n'@")
+$bad = @(foreach ($x in $xamls) { try { [void][xml]$x.Groups[1].Value } catch { $_.Exception.Message } })
+Add-Result 'Window layouts are well-formed' ($xamls.Count -ge 3 -and -not $bad.Count) "$($xamls.Count) layouts$(if ($bad) { ': ' + $bad[0] })"
+
+# ---------------------------------------------------------------- load the parts that do not need a window
+$functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Config', 'Get-Query', 'Find-NumberedFolder', 'Find-Files',
+             'Get-FileType', 'Get-FileIcon', 'Get-FolderFiles', 'Start-Reading', 'Complete-Reading', 'Receive-Readings', 'Start-ProjectScan',
+             'Complete-ProjectScan', 'Find-Projects', 'Get-Plain', 'Find-ByWords', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
+             'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons', 'Get-ButtonsText',
+             'Get-ButtonIndex', 'Open-AppFiles', 'Invoke-Escape',
+             'Invoke-Enter', 'Move-Sel', 'Get-CardStops', 'Get-Live', 'Get-Count'
+$variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'typeOf', 'cardTints', 'recentMinis'
+$missing = New-Object Collections.ArrayList; [void]$missing.AddRange($functions); [void]$missing.AddRange(@($variables | ForEach-Object { "`$$_" }))
+foreach ($st in $ast.EndBlock.Statements) {
+    $name = if ($st -is [Management.Automation.Language.FunctionDefinitionAst]) { $st.Name }
+            elseif ($st.Extent.Text -match '^\$(\w+)\s*=') { "`$$($Matches[1])" }
+    if ($missing -contains $name) { . ([scriptblock]::Create($st.Extent.Text)); $missing.Remove($name) }
+}
+Add-Result 'All checked parts found in RD_Bar.ps1' (-not $missing.Count) $(if ($missing.Count) { 'missing: ' + ($missing -join ', ') } else { "$($functions.Count) functions, $($variables.Count) values" })
+if ($missing.Count) { Show-Results; exit 1 }
+
+# what the bar has around these parts, replaced by quiet stand-ins
+function Render { $script:rendered = $true }
+function Update-FromInput { $script:searchedAgain = $true }
+function Select-Folder($folder) {   # as when its files take a while; or, with $filesAtOnce, read at once
+    $script:shownAgain = $folder.Name; $S.PendingButton = $null; $S.Mode = 'folder'; $S.Pick = $null
+    $S.FilesLoading = -not $filesAtOnce; $S.Matches = $(if ($filesAtOnce) { $filesAtOnce } else { @{} })
+}
+function Invoke-Button($i) { $script:invoked = $i }
+function Invoke-Row($i) { $script:row = $i }
+function Open-Target($path) { $script:opened = $path }
+function Open-Doc($which) { $script:doc = $which }
+function Hide-Bar { $script:hidden = $true }
+function Start-Capture { $script:promptAgain = $true }
+function Save-AppIco { $script:iconDrawn = $true }
+function Build-Links { }
+function Start-RecentScan { }
+function Update-HotkeyLabels { }
+function Register-Hotkey($text) { $script:registered = $text; [pscustomobject]@{ Keys = $text } | Add-Member ScriptMethod Dispose { } -PassThru }
+$S = @{ Visible = $false; Mode = 'empty'; Capture = $false }; $filesAtOnce = $null
+$readers = New-Readers 4; $nowReaders = New-Readers 4
+$readings = New-Object Collections.ArrayList
+$readingTimer = [pscustomobject]@{}
+$readingTimer | Add-Member ScriptMethod Start { }; $readingTimer | Add-Member ScriptMethod Stop { }
+function Wait-Readings { while ($readings.Count) { Start-Sleep -Milliseconds 20; Receive-Readings } }
+
+# ---------------------------------------------------------------- sample folders (deleted at the end)
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("rdbar-check-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+function Get-TmpPath($path) { [IO.Path]::Combine([string[]](@($tmp) + ($path -split '/'))) }   # "nas/RD007" -> this PC's own separators
+function New-Dir($path) { $null = New-Item -ItemType Directory -Force (Get-TmpPath $path) }
+function New-File($path) { $null = New-Item -ItemType File -Force (Get-TmpPath $path) }
+try {
+    New-Dir 'nas/RD_Browser'; New-Dir 'pc'
+    foreach ($d in 'RD007', 'RD042 Essai stabilité', 'RD123 ELISA IL-6', 'RD200 Lille') { New-Dir "nas/$d" }
+    New-File 'nas/RD042 Essai stabilité/RD042 Manip v2.xlsx'
+    New-File 'nas/RD042 Essai stabilité/RD042 Manip v1.xlsx'
+    New-File 'nas/RD042 Essai stabilité/Study plan RD042.docx'
+    New-File 'nas/RD042 Essai stabilité/~$RD042 Manip v2.xlsx'
+    New-File 'nas/RD042 Essai stabilité/notes.txt'
+    New-File 'nas/RD007/RD007_manip.xlsm'
+    foreach ($d in 'ALPHA\ALP002 Essai', 'ALPHA\ALP010 Suite', 'ALPHA\ALB003 Autre', 'BETA\BET001 Premier') { New-Dir "clients/$($d -replace '\\', '/')" }
+    New-File 'protocoles/A/PR012 ELISA.pdf'; New-File 'protocoles/A/PR012 ELISA.docx'; New-File 'protocoles/B/PR012 Western.pdf'; New-File 'protocoles/PR003 Lyse stabilité.docx'
+    $ini = (Get-Content -LiteralPath (Join-Path $repo 'RD_Browser.ini') -Raw -Encoding UTF8) `
+        -replace '(?m)^Protocoles\s*=\s*\|', 'Protocoles = ../../protocoles |' -replace '(?m)^Clients\s*=\s*$', 'Clients    = ../../clients'   # / works on every system
+    [IO.File]::WriteAllText((Get-TmpPath 'nas/RD_Browser/RD_Browser.ini'), $ini, (New-Object Text.UTF8Encoding($true)))
+
+    $SourceDir = Get-TmpPath 'nas/RD_Browser'; $appDir = Get-TmpPath 'pc'; $hotkeyFile = Join-Path $appDir 'hotkey.txt'
+
+    # ---------------------------------------------------------------- 2. settings
+    $parsed = ConvertFrom-Settings (Get-SettingsText ([IO.File]::ReadAllBytes((Join-Path $repo 'RD_Browser.ini'))))
+    Add-Result 'RD_Browser.ini reads without warnings' (-not $parsed.Warnings.Count -and $parsed.Buttons.Count -eq 6 -and $parsed.SearchPaths.Count -eq 3) `
+        "$($parsed.SearchPaths.Count) locations, $($parsed.QuickLinks.Count) links, $($parsed.Buttons.Count) buttons$(if ($parsed.Warnings) { '; ' + ($parsed.Warnings -join ' ; ') })"
+    $broken = ConvertFrom-Settings "[Buttons]`nManip = file | Patern=manip`nDossier = folder`n[Colours]`nx = 1"
+    Add-Result 'A wrong line is named, the rest still loads' ($broken.Warnings.Count -eq 2 -and $broken.Buttons.Count -eq 2) ($broken.Warnings -join ' ; ')
+    if ($PSVersionTable.PSVersion.Major -le 5) {   # "ANSI" is the PC's own code page: only meaningful in Windows PowerShell, which the bar uses
+        $ansi = ConvertFrom-Settings (Get-SettingsText ([Text.Encoding]::Default.GetBytes("[QuickLinks]`nRéactifs = C:\x")))
+        Add-Result 'Settings saved as ANSI keep their accents' ($ansi.QuickLinks[0].Name -eq 'Réactifs') $ansi.QuickLinks[0].Name
+    } else { Add-Result 'Settings saved as ANSI keep their accents' 'skip' 'only in Windows PowerShell 5.1 (what the bar runs on)' }
+
+    Read-Config
+    Add-Result 'Start-up: shared settings read, copy kept on the PC' (-not $configError -and (Test-Path (Join-Path $appDir $settingsName)) -and $scanSpec.Count -eq 3) "$($scanSpec.Count) search locations; copy on PC: $(Test-Path (Join-Path $appDir $settingsName))"
+    Use-Config 'Le chemin réseau est introuvable.'
+    Add-Result 'NAS unreachable: the PC copy is used and the reason shown' ($configError -like '*introuvable*copie de ce PC*' -and $buttons.Count -eq 6) $configError
+    Read-Config
+    # the gear button: settings file selected if it was read, else its folder; the NAS is not asked again
+    if (-not $env:SystemRoot) { $env:SystemRoot = $tmp; $fakeRoot = $true }   # outside Windows
+    function Start-Process { [CmdletBinding()] param($FilePath, $ArgumentList) $script:explorerArgs = "$ArgumentList" }
+    Remove-Item -LiteralPath (Join-Path $SourceDir $settingsName) -Force   # gone since it was read: still selected, as the NAS is not asked
+    Open-AppFiles; $read = $explorerArgs
+    [IO.File]::WriteAllBytes((Join-Path $SourceDir $settingsName), [IO.File]::ReadAllBytes((Join-Path $appDir $settingsName)))
+    Use-Config 'Le chemin réseau est introuvable.'; Open-AppFiles; $notRead = $explorerArgs
+    Remove-Item function:Start-Process; if ($fakeRoot) { $env:SystemRoot = $null }
+    Add-Result 'Gear button: settings file selected, NAS not asked again' ($read -like '/select,*' -and $notRead -notlike '/select*') "read: Explorer $read; not read: Explorer $notRead"
+    Read-Config
+
+    # settings changed on the NAS while the bar runs: read on opening (at most once a minute), applied only if changed
+    $configJob = $null; $hk = $null; $registered = $null
+    Update-Config
+    Add-Result 'Opening again within a minute: settings not read again' (-not $configJob) 'no reading started'
+    $configStamp = [datetime]::MinValue; $before = $configError
+    Update-Config; Wait-Readings
+    Add-Result 'Settings unchanged: nothing re-applied' (-not $configJob -and $registered -eq $null -and ((Get-Date) - $configStamp).TotalSeconds -lt 5) 'read again, same file: kept as is'
+    $iniPath = Get-TmpPath 'nas/RD_Browser/RD_Browser.ini'
+    $iniBytes = [IO.File]::ReadAllBytes($iniPath)   # put back below
+    [IO.File]::WriteAllText($iniPath, ((Get-Content -LiteralPath $iniPath -Raw) -replace 'Hotkey = Ctrl\+Alt\+F', 'Hotkey = Ctrl+Alt+R' -replace '(?m)^Bouton 6 .*$', 'Protocole = file | Pattern=protocole | Shortcut=P'))
+    $configStamp = [datetime]::MinValue
+    Update-Config; Wait-Readings
+    Add-Result 'Settings changed: applied, new shortcut listened to' ($buttons[5].Label -eq 'Protocole' -and $hotkey -eq 'Ctrl+Alt+R' -and $registered -eq 'Ctrl+Alt+R') "6th button: $($buttons[5].Label); shortcut: $hotkey (registered: $registered)"
+    # changed settings arriving while the bar is open: the person keeps their place
+    function Test-Change($edit, $state) {   # writes the settings file changed by $edit, applies it with the bar in $state; says what happened
+        [IO.File]::WriteAllText($iniPath, (& $edit ([Text.Encoding]::UTF8.GetString($iniBytes))))
+        foreach ($k in $state.Keys) { $S[$k] = $state[$k] }
+        $script:rendered = $false; $script:searchedAgain = $false; $script:shownAgain = $null; $script:promptAgain = $false
+        Sync-Config (& $readSettings $iniPath); Wait-Readings
+    }
+    Test-Change { param($t) $t -replace 'Hotkey = Ctrl\+Alt\+F', 'Hotkey = Ctrl+Alt+T' } @{ Visible = $true; Mode = 'recent'; Sel = 2; Capture = $false }
+    Add-Result 'Settings changed, recent list open: highlighted line kept' ($rendered -and -not $searchedAgain -and $S.Sel -eq 2) "highlighted line: $($S.Sel + 1); searched again: $searchedAgain"
+    Test-Change { param($t) $t -replace '(?m)^Bouton 5 .*$', 'Protocole = file | Pattern=protocole | Shortcut=P' } `
+        @{ Mode = 'folder'; Folder = [pscustomobject]@{ Name = 'RD042 Essai stabilité' }; PendingButton = 1; FilesLoading = $true; Capture = $true }
+    Add-Result 'Buttons changed, folder open: same folder, pressed key kept, prompt kept' ($shownAgain -eq 'RD042 Essai stabilité' -and $S.PendingButton -eq 1 -and $promptAgain -and -not $searchedAgain) `
+        "shown again: $shownAgain; Ctrl+M still waiting: $($S.PendingButton -eq 1); prompt kept: $promptAgain"
+    Test-Change { param($t) $t -replace '(?m)^Clients\s*=.*$', 'Clients =' } @{ Mode = 'none'; Capture = $false; PendingButton = $null }
+    Add-Result 'Search locations changed after "introuvable": searched again' ($searchedAgain) "searched again: $searchedAgain"
+    $projJob = 'a list being read'   # it would search again when it arrives: here only the change itself may do it
+    Test-Change { param($t) $t -replace '(?m)^Protocoles\s*=.*$', 'Protocoles =' } @{ Mode = 'loading' }
+    $loadingAgain = $searchedAgain
+    Test-Change { param($t) $t -replace '(?m)^RD\s*=.*$', 'RD = ../.. | Prefix=RD' } @{ Mode = 'empty' }   # e.g. typed while no location was set up
+    $projJob = $null
+    Add-Result 'Search locations changed during "Chargement" or the hint: searched again' ($loadingAgain -and $searchedAgain) "during Chargement: $loadingAgain; on the hint: $searchedAgain"
+    # a list of files open (two Manip) when the buttons change: the list comes back, by the button's name; never a file not chosen
+    $filesAtOnce = @{ 2 = @('v1', 'v2') }; $invoked = $null
+    Test-Change { param($t) $t -replace '(?m)^Dossier\s*=.*$', "Dossier = folder | Shortcut=D`nProtocole = file | Pattern=protocole | Shortcut=P" } `
+        @{ Mode = 'chooseFile'; PickLabel = 'Manip'; Folder = [pscustomobject]@{ Name = 'RD042 Essai stabilité' } }
+    $twoBack = $invoked -eq 2
+    $filesAtOnce = @{ 1 = @('v2') }; $invoked = $null
+    Test-Change { param($t) $t -replace '(?m)^Bouton 6 .*$', 'Protocole = file | Pattern=protocole | Shortcut=P' } @{ Mode = 'chooseFile'; PickLabel = 'Manip' }
+    $oneNotOpened = $null -eq $invoked
+    $filesAtOnce = $null
+    Add-Result 'Buttons changed, list of files open: list shown again' ($twoBack -and $oneNotOpened) "2 Manip: list again (Manip now 3rd button): $twoBack; 1 Manip left: nothing opened: $oneNotOpened"
+    [IO.File]::WriteAllBytes($iniPath, $iniBytes)
+    $S.Visible = $false; $S.Mode = 'empty'; $S.Folder = $null; $S.Capture = $false
+    Read-Config
+
+    # ---------------------------------------------------------------- 3. background readers
+    function Complete-Test($job, $out) { $script:testOut = $out }
+    $ms = Get-Ms { $script:slowJob = Start-Reading { param($ms) Start-Sleep -Milliseconds $ms; 'done' } @{ ms = 1500 } 'Complete-Test' }
+    Add-Result 'A slow reading does not hold up the window' ($ms -lt 50 -and -not $slowJob.Collected) "Start-Reading returned in $ms ms (reading takes 1,500 ms)"
+    Wait-Readings
+    Add-Result '... and its result arrives when ready' ("$testOut" -eq 'done') "result: $testOut"
+    $quick = Start-Reading { 'fast' } @{} 'Complete-Test' $null 250
+    Add-Result 'A quick reading is drawn in one go' ($quick.Collected -and "$testOut" -eq 'fast') "collected at once: $($quick.Collected)"
+    # the person's own reading does not wait behind 4 slow background ones (e.g. a share that does not answer)
+    foreach ($k in 1..4) { $null = Start-Reading { Start-Sleep -Milliseconds 1500 } @{} 'Complete-Test' }
+    $other = Start-Reading { 'files' } @{} 'Complete-Test' $null 250
+    $mine = Start-Reading { 'files' } @{} 'Complete-Test' $null 250 -Now
+    Add-Result 'A folder asked for does not wait behind background readings' ($mine.Collected -and -not $other.Collected) "with 4 slow background readings: own folder read at once: $($mine.Collected); a 5th background one waited: $(-not $other.Collected)"
+    Wait-Readings
+    # the folder list is read by the person's set: a search never waits behind 4 slow background readings
+    foreach ($k in 1..4) { $null = Start-Reading { Start-Sleep -Milliseconds 1500 } @{} 'Complete-Test' }
+    $projJob = $null; $t = [Diagnostics.Stopwatch]::StartNew(); Start-ProjectScan
+    while ($projJob) { Start-Sleep -Milliseconds 20; Receive-Readings }
+    $listMs = $t.ElapsedMilliseconds
+    Add-Result 'Folder list not held up by background readings' ($listMs -lt 1000 -and $projIndex.Count -gt 0) "list read in $listMs ms while 4 background readings took 1,500 ms"
+    Wait-Readings
+    # a set of readers that cannot be set up: readings still work, one reader each
+    $broken = @{ Pool = [runspacefactory]::CreateRunspacePool(1, 1); Opening = $null }; $broken.Pool.Open(); $broken.Pool.Dispose()   # opened then closed: same on PowerShell 5.1 and 7
+    $keep = $readers; $readers = $broken
+    $script:testOut = $null; $null = Start-Reading { 'still read' } @{} 'Complete-Test'; Wait-Readings
+    $readers = $keep
+    Add-Result 'Readers that cannot be set up: readings still work' ("$testOut" -eq 'still read' -and -not $broken.Pool) "result: $testOut"
+    $script:testOut = $null
+    $null = Start-Reading $readSettings @{ path = (Get-TmpPath 'nowhere/RD_Browser.ini') } 'Complete-Test'; Wait-Readings
+    Add-Result 'Settings reader gives the reason when it cannot read' ($testOut.Count -eq 1 -and $testOut[0] -is [string] -and $testOut[0] -notlike '*Exception calling*') "$testOut"
+
+    # ---------------------------------------------------------------- 4. folder list and searches
+    Start-ProjectScan; Wait-Readings
+    $sorted = (@($projIndex | ForEach-Object Name) -join '|') -eq (@($projIndex | ForEach-Object Name | Sort-Object) -join '|')
+    $plainOk = @($projIndex | Where-Object { $_.Plain -ne (Get-Plain $_.Name) }).Count -eq 0
+    Add-Result 'Folder list arrives sorted, plain names ready' ($projIndex.Count -eq 12 -and $sorted -and $plainOk -and $projDocs.Count -eq 3) "$($projIndex.Count) items ($($projDocs.Count) protocols); sorted: $sorted; plain names: $plainOk"
+    $projJob = $null
+    Complete-ProjectScan @{ Tag = 'the former locations'; Failed = $false } @([pscustomobject]@{ Name = 'OLD' })
+    $dropped = -not @($projIndex | Where-Object Name -eq 'OLD').Count -and $projJob
+    Wait-Readings
+    Add-Result 'A list of former locations is dropped and read again' ($dropped -and $projIndex.Count -eq 12) "dropped and read again: $([bool]$dropped); list now: $($projIndex.Count) items"
+    Add-Result 'Plain names drop accents' ((Get-Plain 'Stabilité ÉLISA') -eq 'stabilite elisa') (Get-Plain 'Stabilité ÉLISA')
+
+    $projStamp = Get-Date   # the list is fresh: a search never starts a new reading here
+    function Find-Text($text) {
+        $q = Get-Query $text
+        $hits = switch ($q.Kind) {
+            'rd'      { if ($q.Loc.Files) { @($projDocs | Where-Object { $_.Loc -eq $q.Loc.Name -and $_.Number -eq $q.Number } | Sort-Object Enterprise) } else { @(Find-NumberedFolder $q.Loc $q.Number) } }
+            'project' { @(Find-Projects $q) + @(if ($null -eq $q.Number) { Find-ByWords $q.Text }) }
+            'word'    { @(Find-ByWords $q.Text) }
+        }
+        (@($hits | Where-Object { $_ } | ForEach-Object { "$($_.Name)$(if ($_.Docs) { ' (' + $_.Enterprise + ')' })" }) -join ', ')
+    }
+    foreach ($case in @(
+            @('42', 'RD042 Essai stabilité'), @('rd 7', 'RD007'), @('RD4', ''), @('ALP2', 'ALP002 Essai'), @('AL', 'ALB003 Autre, ALP002 Essai, ALP010 Suite'),
+            @('PR12', 'PR012 ELISA (A), PR012 Western (B)'), @('pr3', 'PR003 Lyse stabilité (Protocoles)'),
+            # words: only in locations marked Words (here Protocoles); 3 letters or less must stand alone
+            @('elisa', 'PR012 ELISA (A)'), @('stabilite', 'PR003 Lyse stabilité (Protocoles)'), @('lyse', 'PR003 Lyse stabilité (Protocoles)'),
+            @('lys', ''), @('elisa western', ''))) {
+        $got = Find-Text $case[0]
+        Add-Result "Search « $($case[0]) »" ($got -eq $case[1]) $(if ($got) { $got } else { '(nothing)' })
+    }
+
+    # ---------------------------------------------------------------- 5. recent-item squares and button letters
+    $key = (Get-TmpPath 'nas/RD042 Essai stabilité') + '|RD042 Essai stabilité'
+    $null = Start-Reading $readFiles @{ path = ($key -split '\|')[0] } 'Complete-RecentScan' $key; Wait-Readings
+    $minis = (@(Get-RecentMinis 0 ([pscustomobject]@{ Key = $key; Kind = 'folder' }) $false) | ForEach-Object { "$($_.Letter)$(if ($_.Count) { 'x' + $_.Count })" }) -join ' '
+    Add-Result 'Recent folder: squares for the files that exist' ($minis -eq 'D Mx2 S') "squares: $minis (no Rapport final in the sample)"
+    $gone = (Get-TmpPath 'nas/RD999') + '|RD999'
+    $null = Start-Reading $readFiles @{ path = ($gone -split '\|')[0] } 'Complete-RecentScan' $gone; Wait-Readings
+    Add-Result 'Recent folder gone: no squares' (@(Get-RecentMinis 0 ([pscustomobject]@{ Key = $gone; Kind = 'folder' }) $false).Count -eq 0) 'none'
+    $real = $ast.Find({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Start-RecentScan' }, $false)
+    . ([scriptblock]::Create($real.Extent.Text))   # the real one, in place of the stand-in
+    $S.Recents = @([pscustomobject]@{ Key = $key; Kind = 'folder' }); Start-RecentScan; Wait-Readings
+    Add-Result 'Squares of items no longer recent are forgotten' ($recentMinis.Count -eq 1 -and $recentMinis.ContainsKey($key)) "kept: $($recentMinis.Count) (the recent folder; the one gone from the list dropped)"
+    $prot = [pscustomobject]@{ Key = (Get-TmpPath 'protocoles/A') + '|PR012 ELISA'; Kind = 'protocol'; Name = 'PR012 ELISA'; Number = '12' }
+    $pm = (@(Get-RecentMinis 0 $prot $false) | ForEach-Object Letter) -join ' '
+    Add-Result 'Recent protocol: P and W squares' ($pm -eq 'P W') "squares: $pm"
+    # not read yet (just after opening): no square and no error
+    $Error.Clear(); $keepIndex = $projIndex; $projIndex = $null
+    $unread = @(Get-RecentMinis 0 ([pscustomobject]@{ Key = 'not read yet|X'; Kind = 'folder' }) $false) + @(Get-RecentMinis 1 $prot $false)
+    $projIndex = $keepIndex
+    Add-Result 'Recent folder or protocol not read yet: no square, no error' ($unread.Count -eq 0 -and $Error.Count -eq 0) "squares: $($unread.Count); errors: $($Error.Count)$(if ($Error.Count) { ' - ' + $Error[0] })"
+    $letters = (@(for ($i = 0; $i -lt $buttons.Count; $i++) { Get-ButtonLetter $i }) -join ' ')
+    Add-Result 'Button letters (cards, squares and Ctrl keys share them)' ($letters -eq 'D M S R 5 6') $letters
+
+    # ---------------------------------------------------------------- Échap: one step back, then the main window, then hidden
+    $Box = [pscustomobject]@{ Text = 'ELISA' }; $hidden = $false
+    $S.Mode = 'chooseFile'; $S.FolderPick = @('a folder', 'another'); $S.Folder = 'a folder'
+    $steps = @(foreach ($k in 1..4) {
+        Invoke-Escape
+        if ($hidden) { 'hidden' } elseif (-not $Box.Text) { 'main window' } else { $S.Mode }
+        if (-not $Box.Text) { $S.Mode = 'recent' }   # what emptying the box shows
+    }) -join ' > '
+    $Box.Text = 'Hi Claude'; $S.Mode = 'none'; $hidden = $false; Invoke-Escape
+    $notFound = -not $Box.Text -and -not $hidden
+    Add-Result 'Échap: one step back, then the main window, then hidden' ($steps -eq 'folder > chooseFolder > main window > hidden' -and $notFound) `
+        "list of files > $steps; from « introuvable »: main window: $notFound"
+    $S.Mode = 'empty'; $S.FolderPick = $null; $S.Folder = $null
+
+    # ---------------------------------------------------------------- ↑ ↓ in a folder: the shortcut column, then the other files
+    $S.Mode = 'folder'; $S.Matches = @{ 1 = @('manip'); 2 = @(); 3 = @('r1', 'r2') }; $S.Files = @('a.pdf', 'b.pptx'); $S.Sel = -1
+    $name = { switch ($S.Sel) { -1 { 'Dossier' } -3 { 'Manip' } -5 { 'Rapport final' } default { "file $($S.Sel + 1)" } } }
+    $down = @(foreach ($k in 1..5) { Move-Sel 1; & $name }) -join ' > '
+    $S.Sel = -1; Move-Sel -1; $up = & $name
+    $S.Sel = -3; $invoked = $null; Invoke-Enter; $enterCard = $invoked -eq 1
+    $S.Sel = -1; $opened = $null; $S.Folder = [pscustomobject]@{ FullName = 'the folder' }; Invoke-Enter; $enterFolder = $opened -eq 'the folder'
+    $S.Mode = 'chooseFile'; $S.PickLabel = 'Rapport final'; $S.FolderPick = $null; Invoke-Escape; $backToCard = & $name
+    Add-Result '↓ in a folder: Dossier, its cards, then its files' ($down -eq 'Manip > Rapport final > file 1 > file 2 > Dossier' -and $up -eq 'file 2' -and $enterCard -and $enterFolder -and $backToCard -eq 'Rapport final') `
+        "Dossier > $down; ↑ from Dossier: $up; Entrée on Manip opens it: $enterCard; Échap from the Rapport final list: $backToCard highlighted"
+    $S.Mode = 'protocol'; $S.Folder = [pscustomobject]@{ Docs = [pscustomobject]@{ Pdf = 'p.pdf'; Word = 'w.docx' } }; $S.Sel = -1
+    Move-Sel 1; $invoked = $null; Invoke-Enter; $word = $invoked -eq 1; Move-Sel 1; $doc = $null; Invoke-Enter
+    Add-Result '↓ in a protocol: PDF, then Word' ($word -and $doc -eq 'default') "↓ then Entrée opens the Word: $word; ↓ again, back to the PDF: $($doc -eq 'default')"
+    $S.Mode = 'empty'; $S.Folder = $null; $S.Sel = -1; $S.Files = @(); $S.Matches = @{}
+
+    # ---------------------------------------------------------------- icon file: drawn when missing or damaged, not otherwise
+    $icoFile = Get-TmpPath 'pc/RD_Browser_petrole.ico'
+    $iconDrawn = $false; [IO.File]::WriteAllBytes($icoFile, [byte[]]::new(0)); Update-ShortcutIcons; $damaged = $iconDrawn
+    $iconDrawn = $false; [IO.File]::WriteAllBytes($icoFile, [byte[]]::new(20000)); Update-ShortcutIcons; $kept = -not $iconDrawn
+    Add-Result 'Icon file: redrawn if damaged, kept if fine' ($damaged -and $kept) "empty file redrawn: $damaged; good file kept: $kept"
+
+    # ---------------------------------------------------------------- 6. speed, with a long list ($Names folders)
+    foreach ($n in 1..$Names) { New-Dir ("big/RD{0:D4} {1}" -f $n, @('Essai stabilité', 'ELISA IL-6', 'Western blot', 'Lyse cellulaire')[$n % 4]) }
+    $scanSpec = @("num|1|Big|RD|$(Get-TmpPath 'big')"); $scanKey = $scanSpec[0]
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    $big = Start-Reading $readFolderList @{ spec = [string[]]$scanSpec } 'Complete-Test' $scanKey
+    [void]$big.Handle.AsyncWaitHandle.WaitOne()
+    $outOfSight = [math]::Round($t.Elapsed.TotalMilliseconds)
+    $readings.Remove($big); $out = @($big.PS.EndInvoke($big.Handle)); $big.PS.Dispose()
+    $ms = Get-Ms { Complete-ProjectScan $big $out }
+    Add-Result "Folder list of $Names arrives: time the window is busy" ($ms -lt 100 -and $projIndex.Count -eq $Names) "$ms ms on the window (reading and preparing out of sight: $outOfSight ms)"
+    $words = @('e', 'el', 'eli', 'elis', 'elisa')
+    $ms = Get-Ms { foreach ($w in $words) { Find-ByWords $w } }
+    Add-Result 'Word search, per key typed' (($ms / $words.Count) -lt 50) "$([math]::Round($ms / $words.Count, 1)) ms per key (typing ELISA)"
+    $loc = [pscustomobject]@{ Name = 'Big'; Prefix = 'RD' }
+    $ms = Get-Ms { foreach ($k in 1..5) { Find-NumberedFolder $loc 2999 } }
+    Add-Result 'Number search, per key typed' (($ms / 5) -lt 50) "$([math]::Round($ms / 5, 1)) ms per key (near the end of the list)"
+    foreach ($n in 1..200) { New-File ("wide/RD0042 file{0} {1}" -f $n, @('Manip.xlsx', 'Study plan.docx', 'data.csv', 'photo.png', 'Rapport final.pdf')[$n % 5]) }
+    $wide = @(([IO.DirectoryInfo](Get-TmpPath 'wide')).GetFiles())
+    $ms = Get-Ms { foreach ($k in 1..10) { $recentMinis.Clear(); $null = Complete-RecentScan @{ Tag = 'wide' } $wide } }
+    Add-Result 'Recent folder of 200 files: its squares, on the window' (($ms / 10) -lt 50) "$([math]::Round($ms / 10, 1)) ms per folder (up to 4 when the bar opens)"
+    $ms = Get-Ms { foreach ($k in 1..5) { $null = Start-Reading $readFiles @{ path = $tmp } 'Complete-Test' } }
+    Wait-Readings
+    Add-Result 'Starting a background reading' (($ms / 5) -lt 50) "$([math]::Round($ms / 5, 1)) ms each on the window (readers reused)"
+}
+catch { Add-Result 'Check script ran to the end' $false "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
+finally {
+    $readers.Pool.Dispose(); $nowReaders.Pool.Dispose()
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Show-Results
+$failed = @($results | Where-Object Result -eq 'FAIL').Count
+if ($failed) { Write-Host "$failed check(s) failed." -ForegroundColor Red; exit 1 }
+Write-Host "All $($results.Count) checks passed. Still to do by hand: try the window on one Windows PC." -ForegroundColor Green
