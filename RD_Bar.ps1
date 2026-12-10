@@ -1203,7 +1203,7 @@ function Get-RecentMinis($i, $r, $sel) {   # the squares of recent item $i, read
         if ($p.Docs.Pdf)  { New-Mini 'pdf' 'P' 'pdf' "PDF · $(Split-Path $p.Docs.Pdf -Leaf) (Ctrl+P)" 1 }
         if ($p.Docs.Word) { New-Mini 'word' 'W' 'doc' "Word · $(Split-Path $p.Docs.Word -Leaf) (Ctrl+W)" 1 }
     } else { $recentMinis[$r.Key] }
-    foreach ($m in @($list)) {
+    foreach ($m in @($list | Where-Object { $_ })) {   # nothing known yet (still being read): no square
         $t = if ($m.Folder) { $cardTints.folder } else { $cardTints[$m.Tint] }
         [pscustomobject]@{ I = $i; Act = $m.Act; Letter = $m.Letter; Tint = $(if ($t) { $t } else { $cardTints.file }); Folder = $m.Folder
                            Tip = $m.Tip; Count = $m.Count; Sel = [bool]$sel }

@@ -242,6 +242,11 @@ try {
     $prot = [pscustomobject]@{ Key = (Get-TmpPath 'protocoles/A') + '|PR012 ELISA'; Kind = 'protocol'; Name = 'PR012 ELISA'; Number = '12' }
     $pm = (@(Get-RecentMinis 0 $prot $false) | ForEach-Object Letter) -join ' '
     Add-Result 'Recent protocol: P and W squares' ($pm -eq 'P W') "squares: $pm"
+    # not read yet (just after opening): no square and no error
+    $Error.Clear(); $keepIndex = $projIndex; $projIndex = $null
+    $unread = @(Get-RecentMinis 0 ([pscustomobject]@{ Key = 'not read yet|X'; Kind = 'folder' }) $false) + @(Get-RecentMinis 1 $prot $false)
+    $projIndex = $keepIndex
+    Add-Result 'Recent folder or protocol not read yet: no square, no error' ($unread.Count -eq 0 -and $Error.Count -eq 0) "squares: $($unread.Count); errors: $($Error.Count)$(if ($Error.Count) { ' - ' + $Error[0] })"
     $letters = (@(for ($i = 0; $i -lt $buttons.Count; $i++) { Get-ButtonLetter $i }) -join ' ')
     Add-Result 'Button letters (cards, squares and Ctrl keys share them)' ($letters -eq 'D M S R 5 6') $letters
 
