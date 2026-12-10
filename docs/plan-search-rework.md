@@ -71,11 +71,11 @@ Then:
 | digits alone (`42`) | the RD folder with that number |
 | a prefix and a number, with or without a space (`RD42`, `pr 12`) | that number in that location; any other words narrow it down |
 | other letters joined to a number (`ALP2`, `ALP-002`, `IL-6`) | that exact code, in every location; other words narrow it down |
-| a number after a space (`essai 42`, `alp 2`, `IL 6`) | a word, and that exact number somewhere in the name |
+| letters, a space, a number (`alp 2`, `IL 6`, `essai 42`) | that exact code if a name has it (ALP002, as today); otherwise the word, and that exact number somewhere in the name |
 | letters alone (`al`) | codes starting with them, and words starting with them |
 | words (`lyse cell`) | names with **all** these words, each matched from its **start** |
 
-A number is always exact: `2` never matches `20`. `alp 2` still finds ALP002, as today, but as "the word alp and the number 2" (so it would also find "ALPHA study 2").
+A number is always exact: `2` never matches `20`. `alp 2` finds ALP002 alone, as today (not also "ALP010 Suite 2"). A single letter with a number (`v 2`) is only ever a code: if no name has it, it finds nothing, rather than every name with a 2.
 
 One-letter words are ignored (`elisa w` shows the same as `elisa` until the second letter of `western`), so the list doesn't empty out between keys.
 
@@ -191,4 +191,13 @@ Then the usual review-and-fix rounds, and a test on your Windows PC, with a link
 - **Narrowing (step 6) not added:** the full search is already fast enough. To reconsider only if Windows PowerShell 5.1 turns out slow.
 - **Code:** `Get-Query`, `Find-NumberedFolder`, `Find-Projects`, `Find-ByWords` and `Get-Plain` are replaced by `Read-Search`, `Find-Items` and `Select-Matching`. The rules for names and typing mistakes are in C# (`$searchCode`), compiled with the file picker.
 - **Windows PowerShell 5.1:** it compiles C# 5 with the basic libraries only. A first version used `HashSet` (in System.Core), which would have stopped the bar from starting on Windows; it was replaced, and a check now compiles the rules as C# 5 and refuses System.Core types.
+- **Review (same day), all fixed:**
+  - `alp 2` had become "the word alp and the number 2" and also listed ALP010 Suite 2: it is again the exact code first, as before (the word and the number only if no name has that code). A single letter with a number (`v 2`) no longer lists every name with a 2.
+  - Two RD folders with the same number (an old copy kept beside it) had become a list: the number opens one again, as before (the one opened last, else the first by name; a recent item's square opens its own).
+  - A code or protocol number not found made the bar re-read the list and show "Chargement…": as before, only an RD number does that (a folder just created).
+  - `rd42 il6` ignored `il6`: a code typed after a number now counts.
+  - Letters typed alone are shown in capitals again (`al` → AL), as before.
+  - Natural order: numbers of any length are ordered as numbers (a 13-digit lot number after a 3-digit one).
+  - A piece of C# that does not compile now stops the start, so the update safety net puts the previous version back (before, the bar would have started without its shortcut or search, and been marked as working).
+  - New checks for each, and for a location that cannot be read. Now 110 checks, all passing; old and new still agree on the 121 number and code searches over 3,000 names.
 - **Still to do:** a try on Windows (start-up, typing, the result lists and their messages).

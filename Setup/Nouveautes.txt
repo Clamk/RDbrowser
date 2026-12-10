@@ -1,6 +1,6 @@
 ﻿Décembre 2026
 
-• Recherche plus complète : les mots sont cherchés partout (RD, protocoles, clients), au début des mots : « essai », « lyse », « wb ». Le nom du client trouve ses projets (« alpha »). On peut combiner un numéro et des mots : « pr12 elisa », « rd42 essai », « essai 42 ».
+• Recherche plus complète : les mots sont cherchés partout (RD, protocoles, clients), au début des mots : « essai », « lyse », « wb ». Le nom du client trouve ses projets (« alpha »). On peut combiner un numéro et des mots : « pr12 elisa », « rd42 essai », « essai 42 ». « alp 2 » ouvre toujours ALP002.
 • Fautes de frappe : si rien ne correspond exactement, la barre propose les noms à une faute près (« stabilte » → stabilité), marqués « résultats approchants ».
 • Les numéros restent exacts : RD4 ouvre RD004, jamais RD042.
 • Échap revient en arrière : d'un résultat de recherche (trouvé ou non), il ramène à l'accueil et à vos éléments récents ; un second Échap masque la barre.

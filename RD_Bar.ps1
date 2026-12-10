@@ -382,7 +382,8 @@ Update-ShortcutIcons
 #   digits alone (42)                                -> the folder with that number in the first numbered location (RD)
 #   a location's prefix and a number (RD42, pr 12)  -> that number in that location; other words typed narrow it down
 #   other letters joined to a number (ALP2, IL-6)    -> that exact code, in every location; other words narrow it down
-#   words (essai, lyse cell, alp 2)                  -> names with all these words, each from its start; numbers exact
+#   letters, a space, a number (alp 2, essai 42)     -> that exact code if a name has it (ALP002); otherwise the word and the number
+#   words (essai, lyse cell)                         -> names with all these words, each from its start; numbers exact
 # Results, best first: exact code or number (then nothing else); all words whole; all words as word starts; and only
 # if nothing was found, words of 5 letters or more with one typing mistake ("résultats approchants").
 # Within each: items opened recently, then the locations in the settings' order, then the names in natural order.
@@ -459,11 +460,12 @@ public static class RdSearch {
     }
 
     // natural order: numbers compared as numbers, signs ignored. "RD7" before "RD42" before "RD123"; "BET001" before "BET-004"
+    // Each number is written after its length (42 -> 00242), so shorter numbers come first, whatever their length.
     public static string SortKey(string text) {
         StringBuilder sb = new StringBuilder();
         foreach (RdPart p in Parts(text)) {
             if (p.Word != null) sb.Append(p.Word).Append(' ');
-            if (p.Number != null) sb.Append(p.Number.PadLeft(12, '0')).Append(' ');
+            if (p.Number != null) sb.Append(p.Number.Length.ToString("D3")).Append(p.Number).Append(' ');
         }
         return sb.ToString();
     }
@@ -528,12 +530,13 @@ public static class RdSearch {
 }
 '@
 
-# What was typed -> what to look for: Lead (a numbered location's own number), Codes, Numbers and Words; nothing yet for
-# an empty box, one letter, or a prefix alone (RD, PR: on its way to a number). Label: what the bar shows (RD042, ALP002 ...).
+# What was typed -> what to look for: Lead (a numbered location's own number), Codes, Pairs (letters, a space, a number:
+# a code or a word and a number, see Find-Items), Numbers and Words; nothing yet for an empty box, one letter, or a prefix
+# alone (RD, PR: on its way to a number). Label: what the bar shows (RD042, ALP002, AL ...).
 function Read-Search($text) {
     $parts = @([RdBar.RdSearch]::Parts("$text"))
     $numbered = @($locations | Where-Object Prefix)
-    $q = @{ Lead = $null; Loc = $null; Codes = @(); Numbers = @(); Words = @(); Label = "$text".Trim() }
+    $q = @{ Lead = $null; Loc = $null; Codes = @(); Pairs = @(); Numbers = @(); Words = @(); Label = "$text".Trim() }
     if ($parts.Count -eq 1 -and $null -eq $parts[0].Word) {   # digits alone: the first numbered location
         if (-not $numbered.Count) { return }
         $q.Loc = $numbered[0]; $q.Lead = [RdBar.RdSearch]::Plain($q.Loc.Prefix) + '#' + $parts[0].Number
@@ -545,18 +548,21 @@ function Read-Search($text) {
         if ($p.Word -and $null -ne $p.Number -and -not $q.Lead) { $loc = $numbered | Where-Object { $_.Prefix -eq $p.Word.ToUpperInvariant() } | Select-Object -First 1 }
         if ($loc) { $q.Loc = $loc; $q.Lead = $p.Code }
         elseif ($p.Word -and $null -ne $p.Number -and $p.Joined) { $q.Codes += $p.Code }
+        elseif ($p.Word -and $null -ne $p.Number) { $q.Pairs += $p }
         else {
             if ($p.Word -and $p.Word.Length -ge 2) { $q.Words += $p.Word }   # one letter alone is ignored (elisa w = elisa, until "we")
             if ($null -ne $p.Number) { $q.Numbers += $p.Number }
         }
     }
-    if (-not ($q.Lead -or $q.Codes.Count -or $q.Numbers.Count -or $q.Words.Count)) { return }
-    if (-not ($q.Lead -or $q.Codes.Count -or $q.Numbers.Count) -and $q.Words.Count -eq 1 -and @($numbered | ForEach-Object Prefix) -contains $q.Words[0].ToUpperInvariant()) { return }
-    $code = if ($q.Lead) { $q.Lead } else { @($q.Codes)[0] }
-    if ($parts.Count -eq 1 -and $code) {   # a number or a code alone: shown as RD042, ALP002
+    if (-not ($q.Lead -or $q.Codes.Count -or $q.Pairs.Count -or $q.Numbers.Count -or $q.Words.Count)) { return }
+    if (-not ($q.Lead -or $q.Codes.Count -or $q.Pairs.Count -or $q.Numbers.Count) -and $q.Words.Count -eq 1 -and @($numbered | ForEach-Object Prefix) -contains $q.Words[0].ToUpperInvariant()) { return }
+    # a number or a code alone, as before: shown as RD042, ALP002 (alp 2 too)
+    $code = if ($q.Lead) { $q.Lead } elseif ($q.Codes.Count) { $q.Codes[0] } elseif ($q.Pairs.Count -and $q.Pairs[0].Word.Length -le 8) { $q.Pairs[0].Code }
+    if ($parts.Count -eq 1 -and $code) {
         $w, $n = $code -split '#'
         $q.Label = $w.ToUpperInvariant() + $n.PadLeft(3, '0')
     }
+    elseif ($q.Label -match '^[a-z]{2,8}$') { $q.Label = $q.Label.ToUpperInvariant() }   # letters alone (al, elisa): AL, ELISA
     $q
 }
 
@@ -592,7 +598,9 @@ function Get-FolderFiles($files) {   # the files worth showing, by type; attribu
 
 # ---------------------------------------------------------------- global shortcut
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+# A part below that does not compile stops the start (-ErrorAction Stop): after an update, the previous version is then
+# put back (see self-update). Without it, the bar would run with no shortcut or no search, and pass for working.
+Add-Type -ReferencedAssemblies System.Windows.Forms -ErrorAction Stop -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Windows.Forms;
 public class RdHotkey : NativeWindow, IDisposable {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
@@ -607,7 +615,7 @@ public class RdHotkey : NativeWindow, IDisposable {
 
 # Standard Windows browse window (same as Explorer, with an address bar for \\server paths), for a file or a folder.
 # The search rules ($searchCode) are compiled with it: one compilation is quicker at start-up than two.
-Add-Type -TypeDefinition (@'
+Add-Type -ErrorAction Stop -TypeDefinition (@'
 using System; using System.Runtime.InteropServices;
 public static class RdPicker {
     [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialog { }
@@ -1382,17 +1390,34 @@ function Open-Recent($i) {   # shows the item in the bar again, as if its code h
 function Find-Items($q) {
     $recent = @{}; $k = 0
     foreach ($r in @($S.Recents)) { if ($r.Key) { $recent[$r.Key] = $k++ } }   # most recent first
+    # Letters, a space, a number (alp 2, ALP 002, il 6): first an exact code, as before, so alp 2 opens ALP002 alone. If no
+    # name has that code, a word and a number (essai 42 finds "RD042 Essai"); a single letter is then left out with its
+    # number (v 2 is not "every name with a 2").
+    $tries = @()
+    if ($q.Pairs.Count) { $tries += @{ Codes = @($q.Codes) + @($q.Pairs | ForEach-Object Code); Numbers = @($q.Numbers); Words = @($q.Words) } }
+    $long = @($q.Pairs | Where-Object { $_.Word.Length -ge 2 })
+    $tries += @{ Codes = @($q.Codes); Numbers = @($q.Numbers) + @($long | ForEach-Object Number); Words = @($q.Words) + @($long | ForEach-Object Word) }
+    foreach ($t in $tries) {
+        $result = Find-Matching $q $t $recent
+        if ($result.Items.Count) { break }
+    }
+    $result
+}
+
+# One reading of what was typed ($t: its Codes, Numbers and Words; the Lead is $q's): the items, and the typing-mistake fallback
+function Find-Matching($q, $t, $recent) {
+    if (-not ($q.Lead -or $t.Codes.Count -or $t.Numbers.Count -or $t.Words.Count)) { return @{ Items = @(); Near = $false } }   # nothing left to look for
     # an exact number or code: only the items that have it (found at once in the list's index); otherwise the whole list
-    $pool = if ($q.Lead) { $projKeys["$($q.Loc.Name)|$($q.Lead)"] } elseif ($q.Codes.Count) { $projKeys[$q.Codes[0]] } else { $projIndex }
+    $pool = if ($q.Lead) { $projKeys["$($q.Loc.Name)|$($q.Lead)"] } elseif ($t.Codes.Count) { $projKeys[$t.Codes[0]] } else { $projIndex }
     if ($q.Lead -and $q.Loc.Files) { $pool = @($pool | Sort-Object Enterprise) }   # PR12 in subfolders A, B ...: in that order
-    $whole = @($q.Numbers) + @($q.Codes | Select-Object -Skip 1)   # what must be there exactly
-    $found = @(Select-Matching $pool $whole $q.Words $recent)
+    $whole = @($t.Numbers) + @(if ($q.Lead) { $t.Codes } else { $t.Codes | Select-Object -Skip 1 })   # what must be there exactly (the first code gave the pool)
+    $found = @(Select-Matching $pool $whole $t.Words $recent)
     $near = $false
-    if (-not $found.Count -and $q.Words.Count -and $projVocab.Count) {
+    if (-not $found.Count -and $t.Words.Count -and $projVocab.Count) {
         # nothing found: a word of 5 letters or more that starts no word of the list may be a typing mistake. The items
         # kept are those with a word one mistake away (stabilte -> stabilite). Shorter words (WB, IL, IF) are too alike.
         $kept = @(); $guessed = $false
-        foreach ($w in $q.Words) {
+        foreach ($w in $t.Words) {
             if ($w.Length -lt 5 -or [RdBar.RdSearch]::Known($w, $projVocab)) { $kept += $w; continue }
             $guessed = $true
             $starts = @(foreach ($v in [RdBar.RdSearch]::Near($w, $projVocab)) { " $v" })
@@ -1443,27 +1468,32 @@ function Update-FromInput {   # searches what was typed, then sets the mode
         $result = Find-Items $q
         $found = @($result.Items); $S.Near = $result.Near
         # Only the list read in the background is searched (instant). The NAS is never asked while typing: that listed the
-        # whole folder at each key, and froze the bar on a slow network. An exact number or code not in the list: if the list
-        # is over a minute old, a new one is read and the search runs again when it arrives ("Chargement…"), so a folder
-        # created a moment ago is still found.
-        if (-not $found.Count -and ($q.Lead -or $q.Codes.Count)) {
+        # whole folder at each key, and froze the bar on a slow network. A numbered folder (RD42) not in the list: if the
+        # list is over a minute old, a new one is read and the search runs again when it arrives ("Chargement…"), so a
+        # folder created a moment ago is still found. Protocols and codes are not waited for, as before.
+        if (-not $found.Count -and $q.Lead -and -not $q.Loc.Files) {
             if (((Get-Date) - $projStamp).TotalSeconds -ge 60) { Start-ProjectScan }
             $loading = [bool]$projJob
         }
     }
+    # Several folders with one number in a numbered location (RD042 Essai, RD042 Essai copie): the number still opens one,
+    # as before: the one opened most recently, else the first by name. Its other words find the others (rd42 copie).
+    # Protocols are different: one number in several subfolders (A, B) is a list to choose from.
+    $oneOf = $q.Lead -and -not $q.Loc.Files -and -not $S.Near
     $mode = if (-not $S.Rd) { if (-not $Box.Text.Trim() -and @($S.Recents).Count) { 'recent' } else { 'empty' } }
             elseif ($loading) { 'loading' }
-            elseif ($found.Count -gt 1 -or ($found.Count -and $S.Near)) { 'chooseFolder' }   # a guess is never opened directly
-            elseif ($found.Count -eq 1) { 'one' }
+            elseif (($found.Count -gt 1 -and -not $oneOf) -or ($found.Count -and $S.Near)) { 'chooseFolder' }   # a guess is never opened directly
+            elseif ($found.Count) { 'one' }
             else { 'none' }
     if ($mode -eq 'chooseFolder') { $S.Pick = @($found | Select-Object -First $projListMax); $S.PickTotal = $found.Count }
-    # a recent item being shown again: if its search gives a list, open the one that was used (Échap goes back to the list)
+    # a recent item being shown again: if its search gives a list, or several folders with its number, open the one that
+    # was used (Échap goes back to the list)
     $r = $S.Restore
     if ($r -and $mode -ne 'loading') {
         $S.Restore = $null
-        if ($mode -eq 'chooseFolder' -and $Box.Text.Trim() -eq $r.Query) {
+        if (($mode -eq 'chooseFolder' -or $found.Count -gt 1) -and $Box.Text.Trim() -eq $r.Query) {
             $hit = Find-Recent $r $found   # among all results, not only the first $projListMax shown
-            if ($hit) { $S.FolderPick = $S.Pick; $found = @($hit); $mode = 'one' }
+            if ($hit) { if ($mode -eq 'chooseFolder') { $S.FolderPick = $S.Pick }; $found = @($hit); $mode = 'one' }
         }
     }
     if ($mode -eq 'one') { return Select-Folder $found[0] }

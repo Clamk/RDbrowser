@@ -20,12 +20,12 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 |---|---|
 | `7`, `RD7`, `rd 007` | RD folder 7 (only RD007, never RD070: numbers are exact) |
 | `PR12` | Protocol 12 (PDF / Word) |
-| `ALP2`, `ALP-002`, `IL-6` | That exact code, in every location |
+| `ALP2`, `ALP-002`, `IL-6`, `alp 2` | That exact code, in every location (with a space: if no name has that code, the word and the number, as for `essai 42`) |
 | `elisa`, `lyse cell`, `alpha` | Names with all these words, each from its start (`lyse` finds "Lyse", not "Analyse"), in every location; a client's name finds its projects |
 | `pr12 elisa`, `essai 42` | A number or code with words: both must be in the name |
 | `stabilte` | Nothing exact: names one typing mistake away, labelled "résultats approchants" (words of 5 letters or more) |
 
-One result opens at once (never a guess). Several are listed: recently opened items first, then whole words before word starts, then by location and name. How it works: the "search" section near the top of `RD_Bar.ps1`.
+One result opens at once (never a guess); so does an RD number two folders share: the one opened last, else the first by name (another word reaches the other one, e.g. `rd42 copie`). Several results are listed: recently opened items first, then whole words before word starts, then by location and name. How it works: the "search" section near the top of `RD_Bar.ps1`.
 
 - **Folder found:** on the left, shortcut cards for the files that exist (Ctrl+D/M/S/R); on the right, its other files. ↓ goes from the Dossier card to the other cards, then to the files; Entrée opens what is highlighted (the folder, at first). A key with nothing to open makes the box blink.
 - **Protocol:** Ctrl+P = PDF, Ctrl+W = Word (or ↓ then Entrée for the Word).
