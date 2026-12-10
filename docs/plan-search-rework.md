@@ -185,7 +185,7 @@ Then the usual review-and-fix rounds, and a test on your Windows PC, with a link
 
 ## Result (2026-12-10)
 
-- **Checks:** `tests/Check-RDBar.ps1` had 94 checks at first, all passing (1 skipped: Windows PowerShell 5.1 only), including 49 search cases, each with what the old search found when it differs. After the two reviews below: 113 checks, 59 search cases.
+- **Checks:** `tests/Check-RDBar.ps1` had 94 checks at first, all passing (1 skipped: Windows PowerShell 5.1 only), including 49 search cases, each with what the old search found when it differs. After the reviews below: 114 checks, 59 search cases.
 - **Old versus new:** on the test folders, the "before" answers in the checks were confirmed by running the old search. On 3,000 names, all 121 number and code searches gave the same result.
 - **Speed (PowerShell 7, 3,000 names):** word search about 4–5 ms per key (today about 4 ms, though it only searched Protocoles); number or code 0.5 ms; with a typing mistake about 8 ms; preparing the list about 0.4 s out of sight. When the list arrives, the window is busy about 6–12 ms.
 - **Narrowing (step 6) not added:** the full search is already fast enough. To reconsider only if Windows PowerShell 5.1 turns out slow.
@@ -206,4 +206,5 @@ Then the usual review-and-fix rounds, and a test on your Windows PC, with a link
   - Two names that differ only by case or signs are now always in the same order (name, then path, break the tie), so a shared number always opens the same one.
   - A long word joined to a number (`stabilite2`) is shown as typed, as before, not as STABILITE002.
   - The checks now compile the file picker and the search rules together, as the bar does at start, as C# 5 and with warnings counted as errors (as Add-Type does).
+- **Third review (same day):** no fault in the search itself. The script's header and table of contents described the old search (now updated, with a "results" section header for the as-you-type part), and a check was added for reopening a recent item from a list.
 - **Still to do:** a try on Windows (start-up, typing, the result lists and their messages).

@@ -310,6 +310,11 @@ try {
     $S.Restore = $S.Recents[1]; $own = Get-Mode 'rd200'
     $S.Recents = @(); $S.Restore = $null
     Add-Result 'A number two folders share: one opens' ($last -eq 'opened RD200 Lille - ancien (RD200)' -and $own -eq 'opened RD200 Lille (RD200)') "rd200, the copy opened last: $last; the other one's recent item: $own"
+    # a recent item whose search gives a list (elisa): that item opens, and Échap goes back to the list
+    $S.Recents = @([pscustomobject]@{ Key = "$((Get-TmpPath 'protocoles/A'))|PR012 ELISA"; Query = 'elisa'; Name = 'PR012 ELISA'; Number = '12' })
+    $S.Restore = $S.Recents[0]; $fromList = Get-Mode 'elisa'; $back = @($S.FolderPick).Count
+    $S.Recents = @(); $S.Restore = $null; $S.FolderPick = $null
+    Add-Result 'A recent item from a list: it opens, Échap goes back to the list' ($fromList -eq 'opened PR012 ELISA (ELISA)' -and $back -eq 2) "elisa: $fromList; list kept for Échap: $back results"
     # a number not in a list over a minute old: read again (a folder just created); protocols and codes are not waited for
     $projStamp = (Get-Date).AddMinutes(-5)
     $notWaited = @(foreach ($t in 'pr99', 'alp99') { Get-Mode $t; if ($projJob) { 'read again' } }) -join '; '

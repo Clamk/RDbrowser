@@ -3,8 +3,9 @@
 #   Raccourci global (Hotkey du fichier de réglages, ou celui choisi sur ce PC) : ouvre la barre.
 #   Entrée = action surlignée, Haut/Bas = déplacer, Ctrl+lettre/chiffre = actions, Alt+1..6 = liens, Alt+7..0 = mes liens,
 #   Échap = un pas en arrière (d'une recherche : retour à l'accueil, les éléments récents), puis masquer.
-#   Recherche (SearchPaths) : un numéro (7, RD7, PR12) = dossier numéroté ; des lettres + un numéro (ALP2) = projet client ;
-#   des lettres seules (AL) = projets dont le code commence ainsi ; un mot (ELISA, 3 lettres ou plus) = dossiers dont le nom le contient.
+#   Recherche (SearchPaths) : un numéro (7, RD7, PR12) = ce dossier ou protocole, numéro exact (RD4 = RD004) ; un code (ALP2, IL-6) =
+#   ce code, partout ; des mots (elisa, lyse cell, alpha) = les noms qui les ont tous, chacun au début d'un mot, partout ; si rien
+#   d'exact : les noms à une faute de frappe près (« résultats approchants »). Détails : section « search » plus bas.
 #   Dossier trouvé : à gauche une colonne de raccourcis (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), seulement ceux
 #   qui existent ; à droite les autres fichiers de sa racine, rangés par type. ↓ ↑ passent du Dossier aux autres raccourcis,
 #   puis aux fichiers ; Entrée ouvre ce qui est surligné (rien d'autre : le dossier).
@@ -12,7 +13,7 @@
 #   Mode d'emploi, réglages, mises à jour et dépannage : README.md (dans le dépôt GitHub).
 #   Récemment ouverts : case vide = les 4 derniers éléments ouverts sur ce PC (recents.json) ; Entrée le réaffiche dans la barre.
 #   Chacun porte de petits carrés (D, M, S, R ; P, W pour un protocole) : un clic, ou Ctrl+lettre sur la ligne surlignée, ouvre ce fichier.
-#   Protocoles ("Files": true) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
+#   Protocoles (option Files) : PR12 -> le PDF et/ou le Word du protocole 12, cherchés dans tous les sous-dossiers (A, B...).
 #   Nouveautés : Setup\Nouveautes.txt (dossier partagé), montré une fois à chacun quand il change ; menu de l'icône > Nouveautés.
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
 #   Réglages : RD_Browser.ini (relu à l'ouverture, au plus une fois par minute, sans faire attendre la barre). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
@@ -23,7 +24,7 @@
 #   install / uninstall ....... Setup.cmd and Uninstall.cmd come here (-Install, -Uninstall)
 #   self-update ............... adopts the shared RD_Bar.ps1, and puts the previous one back if the new one fails to start
 #   single instance ........... a second bar started by mistake closes at once
-#   RD lookup ................. what was typed -> which location and number; a folder's files
+#   search .................... what was typed -> what to look for; the rules for names (C#); a folder's files
 #   global shortcut ........... the key that opens the bar from anywhere
 #   window .................... the window's layout (XAML)
 #   colours ................... light/dark mode and colour schemes
@@ -31,6 +32,7 @@
 #   state and rendering ....... the bar's situation ($S.Mode) and drawing it
 #   cards ..................... the shortcut column (one card design, shared with recent items)
 #   "Récemment ouverts" ....... the last items opened on this PC
+#   results ................... the items for what was typed (at each key), the bar's mode, showing one; ↑ ↓
 #   "Mes liens" ............... each person's own links
 #   "Nouveautés" .............. what's new, shown once
 #   search locations .......... the background list of folders and protocols
@@ -1385,6 +1387,7 @@ function Open-Recent($i) {   # shows the item in the bar again, as if its code h
     $Box.CaretIndex = $Box.Text.Length
 }
 
+# ---------------------------------------------------------------- results: the items for what was typed (at each key), showing one, ↑ ↓
 # The items for what was typed ($q from Read-Search), best first; Near: they are guesses (a typing mistake was assumed).
 function Find-Items($q) {
     $recent = @{}; $k = 0
