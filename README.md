@@ -25,7 +25,7 @@ A search bar near the Windows clock: press **Ctrl+Alt+F**, type, and the folder 
 | `pr12 elisa`, `essai 42` | A number or code with words: both must be in the name |
 | `stabilte` | Nothing exact: names one typing mistake away, labelled "résultats approchants" (words of 5 letters or more) |
 
-One result opens at once (never a guess); so does an RD number two folders share: the one opened last, else the first by name (another word reaches the other one, e.g. `rd42 copie`). Several results are listed: recently opened items first, then whole words before word starts, then by location and name. How it works: the "search" section near the top of `RD_Bar.ps1`.
+One result opens at once (never a guess); so does an RD number two folders share: the one opened last, else the first by name (another word reaches the other one, e.g. `rd42 copie`). Several results are listed: whole words before word starts; within each, recently opened items first, then by location and name. How it works: the "search" section near the top of `RD_Bar.ps1`.
 
 - **Folder found:** on the left, shortcut cards for the files that exist (Ctrl+D/M/S/R); on the right, its other files. ↓ goes from the Dossier card to the other cards, then to the files; Entrée opens what is highlighted (the folder, at first). A key with nothing to open makes the box blink.
 - **Protocol:** Ctrl+P = PDF, Ctrl+W = Word (or ↓ then Entrée for the Word).

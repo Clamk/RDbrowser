@@ -185,11 +185,11 @@ Then the usual review-and-fix rounds, and a test on your Windows PC, with a link
 
 ## Result (2026-12-10)
 
-- **Checks:** `tests/Check-RDBar.ps1` now has 94 checks, all passing (1 skipped: Windows PowerShell 5.1 only). That includes 49 search cases, each with what the old search found when it differs.
+- **Checks:** `tests/Check-RDBar.ps1` had 94 checks at first, all passing (1 skipped: Windows PowerShell 5.1 only), including 49 search cases, each with what the old search found when it differs. After the two reviews below: 113 checks, 59 search cases.
 - **Old versus new:** on the test folders, the "before" answers in the checks were confirmed by running the old search. On 3,000 names, all 121 number and code searches gave the same result.
 - **Speed (PowerShell 7, 3,000 names):** word search about 4–5 ms per key (today about 4 ms, though it only searched Protocoles); number or code 0.5 ms; with a typing mistake about 8 ms; preparing the list about 0.4 s out of sight. When the list arrives, the window is busy about 6–12 ms.
 - **Narrowing (step 6) not added:** the full search is already fast enough. To reconsider only if Windows PowerShell 5.1 turns out slow.
-- **Code:** `Get-Query`, `Find-NumberedFolder`, `Find-Projects`, `Find-ByWords` and `Get-Plain` are replaced by `Read-Search`, `Find-Items` and `Select-Matching`. The rules for names and typing mistakes are in C# (`$searchCode`), compiled with the file picker.
+- **Code:** `Get-Query`, `Find-NumberedFolder`, `Find-Projects`, `Find-ByWords` and `Get-Plain` are replaced by `Read-Search`, `Find-Items`, `Find-Matching` and `Select-Matching`. The rules for names and typing mistakes are in C# (`$searchCode`), compiled with the file picker.
 - **Windows PowerShell 5.1:** it compiles C# 5 with the basic libraries only. A first version used `HashSet` (in System.Core), which would have stopped the bar from starting on Windows; it was replaced, and a check now compiles the rules as C# 5 and refuses System.Core types.
 - **Review (same day), all fixed:**
   - `alp 2` had become "the word alp and the number 2" and also listed ALP010 Suite 2: it is again the exact code first, as before (the word and the number only if no name has that code). A single letter with a number (`v 2`) no longer lists every name with a 2.
@@ -200,4 +200,10 @@ Then the usual review-and-fix rounds, and a test on your Windows PC, with a link
   - Natural order: numbers of any length are ordered as numbers (a 13-digit lot number after a 3-digit one).
   - A piece of C# that does not compile now stops the start, so the update safety net puts the previous version back (before, the bar would have started without its shortcut or search, and been marked as working).
   - New checks for each, and for a location that cannot be read. Now 110 checks, all passing; old and new still agree on the 121 number and code searches over 3,000 names.
+- **Second review (same day), all fixed:**
+  - `essai v 2` ignored `v 2` entirely (and `rd42 v 2` opened RD042): a single letter is still left out, but its number is now kept when something else was typed. `v 2` alone still finds nothing.
+  - A prefix written with a sign (`Prefix=RD-`) is read as `RD` again, as the old search allowed.
+  - Two names that differ only by case or signs are now always in the same order (name, then path, break the tie), so a shared number always opens the same one.
+  - A long word joined to a number (`stabilite2`) is shown as typed, as before, not as STABILITE002.
+  - The checks now compile the file picker and the search rules together, as the bar does at start, as C# 5 and with warnings counted as errors (as Add-Type does).
 - **Still to do:** a try on Windows (start-up, typing, the result lists and their messages).

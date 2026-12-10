@@ -44,10 +44,17 @@ if ($missing.Count) { Show-Results; exit 1 }
 try { Add-Type -TypeDefinition $searchCode; $compiled = $true } catch { $compiled = $_.Exception.Message }
 Add-Result 'Search rules (C#) compile' ($compiled -eq $true) $(if ($compiled -eq $true) { 'RdSearch ready' } else { $compiled })
 if ($compiled -ne $true) { Show-Results; exit 1 }
-# Windows PowerShell 5.1 compiles C# 5 only, with the basic libraries (no System.Core: no HashSet, no Linq)
-$old = try { Add-Type -TypeDefinition ($searchCode -replace 'namespace RdBar', 'namespace RdBarCheck5') -CompilerOptions '-langversion:5'; $true } catch { $false }
+# Windows PowerShell 5.1 compiles C# 5 only, with the basic libraries (no System.Core: no HashSet, no Linq), and Add-Type
+# counts a compiler warning as an error. Compiled here as the bar does at start: the file picker and the search rules together.
+$pickerCall = $ast.Find({ param($a) $a -is [Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Add-Type' -and $a.Extent.Text -match 'class RdPicker' }, $true)
+$definition = & ([scriptblock]::Create(@($pickerCall.CommandElements)[-1].Extent.Text))   # the picker's code + $searchCode
+$asWindows = try {
+    Add-Type -TypeDefinition ($definition -replace 'namespace RdBar\b', 'namespace RdBarCheck5' -replace 'class RdPicker\b', 'class RdPickerCheck5') -CompilerOptions '-langversion:5', '-warnaserror' -ErrorAction Stop
+    $true
+} catch { $_.Exception.Message }
 $core = [regex]::Matches(($searchCode -replace '//.*'), '\b(HashSet|Linq|Enumerable|SortedSet)\b') | ForEach-Object Value
-Add-Result 'Search rules compile on Windows PowerShell 5.1 too' ($old -and -not $core) "C# 5: $old$(if ($core) { '; needs System.Core: ' + ($core -join ', ') })"
+Add-Result 'Picker and search rules compile on Windows PowerShell 5.1 too' ($asWindows -eq $true -and $definition -match 'class RdSearch' -and -not $core) `
+    "C# 5, no warning: $asWindows$(if ($core) { '; needs System.Core: ' + ($core -join ', ') })"
 # a part that does not compile must stop the start: after an update, the previous version is then put back
 $compiles = @([regex]::Matches($source, '(?m)^\s*Add-Type\b[^\r\n]*-TypeDefinition[^\r\n]*') | ForEach-Object Value)
 $going = @($compiles | Where-Object { $_ -notmatch '-ErrorAction Stop' })
@@ -123,7 +130,10 @@ try {
     Add-Result 'Start-up: shared settings read, copy kept on the PC' (-not $configError -and (Test-Path (Join-Path $appDir $settingsName)) -and $scanSpec.Count -eq 3) "$($scanSpec.Count) search locations; copy on PC: $(Test-Path (Join-Path $appDir $settingsName))"
     Use-Config 'Le chemin réseau est introuvable.'
     Add-Result 'NAS unreachable: the PC copy is used and the reason shown' ($configError -like '*introuvable*copie de ce PC*' -and $buttons.Count -eq 6) $configError
+    Use-Config ([Text.Encoding]::UTF8.GetBytes("[SearchPaths]`nRD = .. | Prefix=RD-`nProtocoles = x | Prefix= pr _ | Files"))
+    $prefixes = @($locations | ForEach-Object Prefix) -join ', '
     Read-Config
+    Add-Result 'A prefix written with a sign (RD-) is the same prefix' ($prefixes -eq 'RD, PR') $prefixes
     # the gear button: settings file selected if it was read, else its folder; the NAS is not asked again
     if (-not $env:SystemRoot) { $env:SystemRoot = $tmp; $fakeRoot = $true }   # outside Windows
     function Start-Process { [CmdletBinding()] param($FilePath, $ArgumentList) $script:explorerArgs = "$ArgumentList" }
@@ -263,6 +273,7 @@ try {
             @('pr12 elisa', 'PR012 ELISA (A)', 'nothing'), @('rd42 essai', 'RD042 Essai stabilité', 'nothing'), @('alp2 essai', 'ALP002 Essai', 'nothing'),
             @('essai 42', 'RD042 Essai stabilité', 'nothing'), @('culture 2024', 'RD301 Culture 2024-03 v2', 'nothing'),
             @('rd123 il6', 'RD123 ELISA IL-6', 'nothing'), @('rd42 il6', ''), @('rd42 essai 2024', ''), @('rd200', 'RD200 Lille, RD200 Lille - ancien'),
+            @('essai v 2', 'ALP002 Essai', 'nothing'), @('rd42 v 2', ''),
             # letters, a space, a number: the exact code first (alp 2 is ALP002, not also ALP010 Suite 2), else the word and the number
             @('alp 2', 'ALP002 Essai'), @('ALP 002', 'ALP002 Essai'), @('alp 1', ''), @('suite 2', 'ALP010 Suite 2'), @('il 6', 'RD123 ELISA IL-6', 'nothing'),
             @('v 2', 'RD301 Culture 2024-03 v2', 'nothing'), @('a 2', ''),
@@ -289,9 +300,9 @@ try {
     # a number two folders share opens one, as before (the first by name); words typed alone are shown in capitals, as before
     $Box = [pscustomobject]@{ Text = '' }; $S.Recents = @(); $S.Restore = $null
     function Get-Mode($text) { $Box.Text = $text; $script:shownAgain = $null; Test-Search; $(if ($shownAgain) { "opened $shownAgain" } else { $S.Mode }) + $(if ($S.Rd) { " ($($S.Rd))" }) }
-    $modes = @(foreach ($t in 'rd42', 'elisa', 'dosgae', 'RD4', 'rd', 'al', 'alp 2', 'rd200') { Get-Mode $t }) -join '; '
+    $modes = @(foreach ($t in 'rd42', 'elisa', 'dosgae', 'RD4', 'rd', 'al', 'alp 2', 'rd200', 'stabilite2') { Get-Mode $t }) -join '; '
     Add-Result 'Results: one opens, guesses listed, number not found' ($modes -eq ('opened RD042 Essai stabilité (RD042); chooseFolder (ELISA); chooseFolder (DOSGAE); none (RD004); empty; ' +
-                                                                                  'chooseFolder (AL); opened ALP002 Essai (ALP002); opened RD200 Lille (RD200)')) $modes
+                                                                                  'chooseFolder (AL); opened ALP002 Essai (ALP002); opened RD200 Lille (RD200); none (stabilite2)')) $modes
     # a number two folders share: the one opened last; a recent item shown again: its own, even if not the last opened
     $lille = Get-TmpPath 'nas/RD200 Lille'; $copy = Get-TmpPath 'nas/RD200 Lille - ancien'
     $S.Recents = @([pscustomobject]@{ Key = "$copy|RD200 Lille - ancien"; Query = 'rd200'; Name = 'RD200 Lille - ancien' }, [pscustomobject]@{ Key = "$lille|RD200 Lille"; Query = 'rd200'; Name = 'RD200 Lille' })

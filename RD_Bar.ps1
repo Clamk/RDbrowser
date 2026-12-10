@@ -272,9 +272,10 @@ function Use-Config($read) {
     $list = @($config.SearchPaths)
     $script:locations = @(foreach ($l in $list) {
         $path = "$($l.Path)".Trim()
-        if (-not $path -and "$($l.Prefix)".Trim() -ne 'RD') { continue }   # a location without a path is not used yet (RD keeps ".." as its default)
+        $prefix = ("$($l.Prefix)" -replace '[\s_-]', '').ToUpper()   # RD- or "RD " is RD: a name may have - _ or spaces after it (RD-007)
+        if (-not $path -and $prefix -ne 'RD') { continue }   # a location without a path is not used yet (RD keeps ".." as its default)
         try { $full = [IO.Path]::GetFullPath([IO.Path]::Combine($SourceDir, $path)) } catch { continue }
-        [pscustomobject]@{ Name = "$($l.Name)"; Prefix = "$($l.Prefix)".Trim().ToUpper(); Root = $full; Files = ($l.Files -eq $true) }
+        [pscustomobject]@{ Name = "$($l.Name)"; Prefix = $prefix; Root = $full; Files = ($l.Files -eq $true) }
     })
     $numbered = @($locations | Where-Object Prefix)
     $script:root      = if ($numbered.Count) { $numbered[0].Root } else { $SourceDir }   # also the tray menu's "Ouvrir l'emplacement des dossiers RD"
@@ -556,12 +557,10 @@ function Read-Search($text) {
     }
     if (-not ($q.Lead -or $q.Codes.Count -or $q.Pairs.Count -or $q.Numbers.Count -or $q.Words.Count)) { return }
     if (-not ($q.Lead -or $q.Codes.Count -or $q.Pairs.Count -or $q.Numbers.Count) -and $q.Words.Count -eq 1 -and @($numbered | ForEach-Object Prefix) -contains $q.Words[0].ToUpperInvariant()) { return }
-    # a number or a code alone, as before: shown as RD042, ALP002 (alp 2 too)
-    $code = if ($q.Lead) { $q.Lead } elseif ($q.Codes.Count) { $q.Codes[0] } elseif ($q.Pairs.Count -and $q.Pairs[0].Word.Length -le 8) { $q.Pairs[0].Code }
-    if ($parts.Count -eq 1 -and $code) {
-        $w, $n = $code -split '#'
-        $q.Label = $w.ToUpperInvariant() + $n.PadLeft(3, '0')
-    }
+    # a number or a code alone, as before: shown as RD042, ALP002 (alp 2 too); a longer word as typed (stabilite2)
+    $code = if ($q.Lead) { $q.Lead } elseif ($q.Codes.Count) { $q.Codes[0] } elseif ($q.Pairs.Count) { $q.Pairs[0].Code }
+    $w, $n = "$code" -split '#'
+    if ($parts.Count -eq 1 -and $code -and $w.Length -le 8) { $q.Label = $w.ToUpperInvariant() + $n.PadLeft(3, '0') }
     elseif ($q.Label -match '^[a-z]{2,8}$') { $q.Label = $q.Label.ToUpperInvariant() }   # letters alone (al, elisa): AL, ELISA
     $q
 }
@@ -1391,12 +1390,14 @@ function Find-Items($q) {
     $recent = @{}; $k = 0
     foreach ($r in @($S.Recents)) { if ($r.Key) { $recent[$r.Key] = $k++ } }   # most recent first
     # Letters, a space, a number (alp 2, ALP 002, il 6): first an exact code, as before, so alp 2 opens ALP002 alone. If no
-    # name has that code, a word and a number (essai 42 finds "RD042 Essai"); a single letter is then left out with its
-    # number (v 2 is not "every name with a 2").
+    # name has that code, a word and a number (essai 42 finds "RD042 Essai"). A single letter is then left out, as
+    # elsewhere; its number too if nothing else was typed (v 2 alone is not "every name with a 2"; essai v 2 is essai and 2).
     $tries = @()
     if ($q.Pairs.Count) { $tries += @{ Codes = @($q.Codes) + @($q.Pairs | ForEach-Object Code); Numbers = @($q.Numbers); Words = @($q.Words) } }
     $long = @($q.Pairs | Where-Object { $_.Word.Length -ge 2 })
-    $tries += @{ Codes = @($q.Codes); Numbers = @($q.Numbers) + @($long | ForEach-Object Number); Words = @($q.Words) + @($long | ForEach-Object Word) }
+    $numbers = @($q.Numbers) + @($long | ForEach-Object Number)
+    if ($q.Lead -or $q.Codes.Count -or $numbers.Count -or $q.Words.Count) { $numbers += @($q.Pairs | Where-Object { $_.Word.Length -lt 2 } | ForEach-Object Number) }
+    $tries += @{ Codes = @($q.Codes); Numbers = $numbers; Words = @($q.Words) + @($long | ForEach-Object Word) }
     foreach ($t in $tries) {
         $result = Find-Matching $q $t $recent
         if ($result.Items.Count) { break }
@@ -1837,7 +1838,7 @@ $readFolderList = {
         $x.Line = $search::Line($x.Name) + $(if ($x.Code) { $search::Line($x.Enterprise).Substring(1) })
         $x.SortKey = $search::SortKey($x.Name)
     }
-    $items = @($all | Sort-Object LocIndex, SortKey, Enterprise)
+    $items = @($all | Sort-Object LocIndex, SortKey, Enterprise, Name, FullName)   # name and path last: the same order at each reading
     $index = @{}
     foreach ($x in $items) {   # in the order shown, so each code's items are too
         $keys = @(if ($x.Lead) { "$($x.Loc)|$($x.Lead)" }) + @(foreach ($t in $x.Line.Split(' ')) { if ($t.IndexOf('#') -gt 0) { $t } })
