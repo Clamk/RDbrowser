@@ -1,7 +1,8 @@
 ﻿# RD Bar - lanceur RD au clavier, près de l'horloge.
 #   Setup\Setup.cmd / Setup\Uninstall.cmd : installe (copie locale + démarrage à la connexion) / désinstalle.
 #   Raccourci global (Hotkey du fichier de réglages, ou celui choisi sur ce PC) : ouvre la barre.
-#   Entrée = action surlignée, Haut/Bas = déplacer, Ctrl+lettre/chiffre = actions, Alt+1..6 = liens, Alt+7..0 = mes liens, Échap = masquer.
+#   Entrée = action surlignée, Haut/Bas = déplacer, Ctrl+lettre/chiffre = actions, Alt+1..6 = liens, Alt+7..0 = mes liens,
+#   Échap = un pas en arrière (d'une recherche : retour à l'accueil, les éléments récents), puis masquer.
 #   Recherche (SearchPaths) : un numéro (7, RD7, PR12) = dossier numéroté ; des lettres + un numéro (ALP2) = projet client ;
 #   des lettres seules (AL) = projets dont le code commence ainsi ; un mot (ELISA, 3 lettres ou plus) = dossiers dont le nom le contient.
 #   Dossier trouvé : à gauche une colonne de raccourcis (Dossier, Manip, Study Plan, Rapport final : Ctrl+D/M/S/R), seulement ceux
@@ -1748,6 +1749,15 @@ function Show-Nothing {   # a key with nothing to open (no such file here): the 
     $SearchArea.BeginAnimation([Windows.UIElement]::OpacityProperty, $blink)
 }
 
+function Invoke-Escape {   # Échap: one step back; from a search, the main window (recent items); from there, the bar hides
+    if ($S.Mode -eq 'chooseFile') { $S.Pick = $null; $S.Mode = 'folder'; $S.Sel = -1; Render }   # list of matching files -> the folder
+    elseif ($S.Mode -in 'folder', 'protocol' -and $S.FolderPick) {                                # the folder -> the list it was chosen from
+        $S.Pick = $S.FolderPick; $S.FolderPick = $null; $S.Folder = $null; $S.Mode = 'chooseFolder'; $S.Sel = 0; Render
+    }
+    elseif ($Box.Text) { $Box.Text = '' }   # a search (found or not) -> the main window: an empty box shows the recent items
+    else { Hide-Bar }
+}
+
 function Invoke-Button($i) {   # a shortcut card: open the folder, the one matching file, or the list of matching files
     if ($S.Mode -eq 'protocol') { return Open-Doc $(if ($i -eq 0) { 'pdf' } else { 'word' }) }
     if ($S.Mode -notin 'folder', 'chooseFile') { return }
@@ -1854,14 +1864,7 @@ $window.Add_PreviewKeyDown({
 
     if ($key -eq 'Escape' -and $Picker.Visibility -eq 'Visible') { return Show-Picker $false }
     switch ($key) {
-        'Escape' {
-            if ($S.Mode -eq 'chooseFile') { $S.Pick = $null; $S.Mode = 'folder'; $S.Sel = -1; Render }   # list of matching files -> the folder
-            elseif ($S.Mode -in 'folder', 'protocol' -and $S.FolderPick) {                                # the folder -> the list it was chosen from
-                $S.Pick = $S.FolderPick; $S.FolderPick = $null; $S.Folder = $null; $S.Mode = 'chooseFolder'; $S.Sel = 0; Render
-            }
-            else { Hide-Bar }
-            return
-        }
+        'Escape' { return Invoke-Escape }
         'Down'   { return Move-Sel 1 }
         'Up'     { return Move-Sel -1 }
         'Return' {

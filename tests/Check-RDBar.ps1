@@ -30,7 +30,7 @@ $functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Con
              'Get-FileType', 'Get-FileIcon', 'Get-FolderFiles', 'Start-Reading', 'Complete-Reading', 'Receive-Readings', 'Start-ProjectScan',
              'Complete-ProjectScan', 'Find-Projects', 'Get-Plain', 'Find-ByWords', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
              'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons', 'Get-ButtonsText',
-             'Get-ButtonIndex', 'Open-AppFiles'
+             'Get-ButtonIndex', 'Open-AppFiles', 'Invoke-Escape'
 $variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'typeOf', 'cardTints', 'recentMinis'
 $missing = New-Object Collections.ArrayList; [void]$missing.AddRange($functions); [void]$missing.AddRange(@($variables | ForEach-Object { "`$$_" }))
 foreach ($st in $ast.EndBlock.Statements) {
@@ -49,7 +49,7 @@ function Select-Folder($folder) {   # as when its files take a while; or, with $
     $S.FilesLoading = -not $filesAtOnce; $S.Matches = $(if ($filesAtOnce) { $filesAtOnce } else { @{} })
 }
 function Invoke-Button($i) { $script:invoked = $i }
-function Hide-Bar { }
+function Hide-Bar { $script:hidden = $true }
 function Start-Capture { $script:promptAgain = $true }
 function Save-AppIco { $script:iconDrawn = $true }
 function Build-Links { }
@@ -240,6 +240,20 @@ try {
     Add-Result 'Recent protocol: P and W squares' ($pm -eq 'P W') "squares: $pm"
     $letters = (@(for ($i = 0; $i -lt $buttons.Count; $i++) { Get-ButtonLetter $i }) -join ' ')
     Add-Result 'Button letters (cards, squares and Ctrl keys share them)' ($letters -eq 'D M S R 5 6') $letters
+
+    # ---------------------------------------------------------------- Échap: one step back, then the main window, then hidden
+    $Box = [pscustomobject]@{ Text = 'ELISA' }; $hidden = $false
+    $S.Mode = 'chooseFile'; $S.FolderPick = @('a folder', 'another'); $S.Folder = 'a folder'
+    $steps = @(foreach ($k in 1..4) {
+        Invoke-Escape
+        if ($hidden) { 'hidden' } elseif (-not $Box.Text) { 'main window' } else { $S.Mode }
+        if (-not $Box.Text) { $S.Mode = 'recent' }   # what emptying the box shows
+    }) -join ' > '
+    $Box.Text = 'Hi Claude'; $S.Mode = 'none'; $hidden = $false; Invoke-Escape
+    $notFound = -not $Box.Text -and -not $hidden
+    Add-Result 'Échap: one step back, then the main window, then hidden' ($steps -eq 'folder > chooseFolder > main window > hidden' -and $notFound) `
+        "list of files > $steps; from « introuvable »: main window: $notFound"
+    $S.Mode = 'empty'; $S.FolderPick = $null; $S.Folder = $null
 
     # ---------------------------------------------------------------- icon file: drawn when missing or damaged, not otherwise
     $icoFile = Get-TmpPath 'pc/RD_Browser_petrole.ico'
