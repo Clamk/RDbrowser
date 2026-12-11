@@ -67,6 +67,7 @@ Each PC also keeps its own links, colours, shortcut and recent items in `%LOCALA
 
 **Going back:** put `RD_Bar old.ps1` back as `RD_Bar.ps1`.
 **Safety net:** a new version that refuses to start is undone on each PC within a minute, and a message near the clock says so. A file with a typing mistake is never installed.
+**Just after logging on**, the network drive can take a moment to connect: the bar waits for it (up to 90 seconds) so the update is not missed. Later starts (Redémarrer, a PC away from the office) do not wait.
 
 ## Troubleshooting
 
@@ -75,6 +76,7 @@ Each PC also keeps its own links, colours, shortcut and recent items in `%LOCALA
 | Window closes, nothing happens | Another bar is running: quit it first |
 | Red error with a line number | Typing mistake or old download: check step 2 |
 | "Réglages partagés illisibles" | `RD_Browser.ini` missing from the NAS folder, or the NAS is unreachable |
+| A PC keeps the old version after logging on | The network drive took over 90 seconds to connect: use Redémarrer (icon menu) |
 | "Réglages (RD_Browser.ini) : ligne …" | That line of the settings file has a mistake; the rest works |
 | "Emplacements inaccessibles" | Wrong path in `SearchPaths`, or the NAS is unreachable |
 

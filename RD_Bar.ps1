@@ -18,11 +18,13 @@
 #   Mes liens : chacun ajoute ses propres liens avec « Ajouter un lien » (enregistrés sur ce PC, dans mes_liens.json).
 #   Réglages : RD_Browser.ini (relu à l'ouverture, au plus une fois par minute, sans faire attendre la barre). Mise à jour : copie partagée adoptée au démarrage si elle est valide ;
 #   si elle ne démarre pas, l'ancienne est remise aussitôt (RD_Bar.previous.ps1, version_ok.txt, version_annulee.txt).
+#   Juste après la connexion à Windows, la barre attend le lecteur réseau (N:) jusqu'à 90 secondes avant de démarrer.
 #
 # Contents (each section starts with a line "# ------ name"):
 #   application icon .......... the kidney icon, drawn at each size for the shortcuts
 #   install / uninstall ....... Setup.cmd and Uninstall.cmd come here (-Install, -Uninstall)
-#   self-update ............... adopts the shared RD_Bar.ps1, and puts the previous one back if the new one fails to start
+#   self-update ............... waits for the network drive after logon, adopts the shared RD_Bar.ps1, and puts the previous one
+#                               back if the new one fails to start
 #   single instance ........... a second bar started by mistake closes at once
 #   search .................... what was typed -> what to look for; the rules for names (C#); a folder's files
 #   global shortcut ........... the key that opens the bar from anywhere
@@ -335,7 +337,27 @@ $undoneFile = Join-Path $appDir 'version_annulee.txt'   # fingerprint of a share
 $previousCopy = Join-Path $appDir 'RD_Bar.previous.ps1'
 $selfHash = ''; try { $selfHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash } catch { }
 $shared = Join-Path $SourceDir 'RD_Bar.ps1'
-if ($SourceDir -ne $scriptDir -and (Test-Path -LiteralPath $shared)) {
+
+# Just after logging on, the network drive (N:) can take a little while to connect. Without it the bar would start without
+# its update, and with this PC's copy of the settings. So in the first minutes after logging on it waits for the shared file:
+# at most $seconds, checking every 2 seconds. Later (Redémarrer, a PC away from the office) it does not wait.
+function Wait-Shared($path, [int]$seconds = 90, [int]$logonMinutes = 5) {
+    if (Test-Path -LiteralPath $path) { return $true }
+    $logon = $null   # when this person logged on: the start of their Windows desktop (explorer) in this session
+    try {
+        $me = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        $logon = Get-Process explorer -EA Stop | Where-Object SessionId -eq $me | Sort-Object StartTime | Select-Object -First 1 -ExpandProperty StartTime
+    } catch { }
+    if ($logon -and ((Get-Date) - $logon).TotalMinutes -gt $logonMinutes) { return $false }   # not just after logging on
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 2
+        if (Test-Path -LiteralPath $path) { return $true }
+    }
+    $false
+}
+
+if ($SourceDir -ne $scriptDir -and (Wait-Shared $shared)) {
     $candidate = Join-Path $appDir 'RD_Bar.new.ps1'
     $busy = $null   # another bar already running (e.g. started twice): it keeps going, so no update now (this one stops below)
     try {

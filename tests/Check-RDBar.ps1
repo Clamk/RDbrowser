@@ -30,7 +30,7 @@ $functions = 'Get-SettingsText', 'ConvertFrom-Settings', 'Read-Config', 'Use-Con
              'Get-FileType', 'Get-FileIcon', 'Get-FolderFiles', 'Start-Reading', 'Complete-Reading', 'Receive-Readings', 'Start-ProjectScan',
              'Complete-ProjectScan', 'New-Mini', 'Get-MinisText', 'Complete-RecentScan',
              'Get-ButtonLetter', 'Get-FolderMinis', 'Get-RecentMinis', 'Find-Recent', 'Get-RecentKey', 'Update-Config', 'Complete-Config', 'Update-ProjectIndex', 'Sync-Config', 'New-Readers', 'Update-ShortcutIcons', 'Get-ButtonsText',
-             'Get-ButtonIndex', 'Open-AppFiles', 'Invoke-Escape',
+             'Get-ButtonIndex', 'Open-AppFiles', 'Invoke-Escape', 'Wait-Shared',
              'Invoke-Enter', 'Move-Sel', 'Get-CardStops', 'Get-Live', 'Get-Count'
 $variables = 'settingsName', 'readSettings', 'readFiles', 'readFolderList', 'fileTypes', 'typeOf', 'cardTints', 'recentMinis', 'searchCode', 'projListMax'
 $missing = New-Object Collections.ArrayList; [void]$missing.AddRange($functions); [void]$missing.AddRange(@($variables | ForEach-Object { "`$$_" }))
@@ -386,6 +386,24 @@ try {
     $iconDrawn = $false; [IO.File]::WriteAllBytes($icoFile, [byte[]]::new(0)); Update-ShortcutIcons; $damaged = $iconDrawn
     $iconDrawn = $false; [IO.File]::WriteAllBytes($icoFile, [byte[]]::new(20000)); Update-ShortcutIcons; $kept = -not $iconDrawn
     Add-Result 'Icon file: redrawn if damaged, kept if fine' ($damaged -and $kept) "empty file redrawn: $damaged; good file kept: $kept"
+
+    # ---------------------------------------------------------------- 5b. at start: waiting for the network drive
+    # Get-Process stands in for Windows' own list: "explorer" started $logonAgo minutes ago in this session
+    $mySession = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    function Get-Process { [CmdletBinding()] param($Name) [pscustomobject]@{ SessionId = $mySession; StartTime = (Get-Date).AddMinutes(-$logonAgo) } }
+    function Get-WaitMs($path, $seconds) { $t = [Diagnostics.Stopwatch]::StartNew(); $r = Wait-Shared $path $seconds; "$r in $([math]::Round($t.Elapsed.TotalSeconds, 1)) s" }
+    New-File 'nas/RD_Bar.ps1'
+    $logonAgo = 1;  $there = Get-WaitMs (Get-TmpPath 'nas/RD_Bar.ps1') 3
+    $logonAgo = 60; $late  = Get-WaitMs (Get-TmpPath 'drive/RD_Bar.ps1') 3
+    $logonAgo = 1;  $never = Get-WaitMs (Get-TmpPath 'drive/RD_Bar.ps1') 3
+    $later = [powershell]::Create().AddScript({ param($p) Start-Sleep -Seconds 3; $null = New-Item -ItemType File -Force $p }).AddArgument((Get-TmpPath 'drive/RD_Bar.ps1'))
+    $h = $later.BeginInvoke()
+    $comes = Get-WaitMs (Get-TmpPath 'drive/RD_Bar.ps1') 20
+    [void]$later.EndInvoke($h); $later.Dispose()
+    Remove-Item function:Get-Process
+    Add-Result 'Network drive at start: waits only just after logging on' `
+        ($there -like 'True in 0*' -and $late -like 'False in 0*' -and $never -like 'False in [345]*' -and $comes -match '^True in [3-6]') `
+        "already there: $there; logged on long ago: $late; just logged on, drive never comes (3 s limit): $never; drive comes after 3 s: $comes"
 
     # ---------------------------------------------------------------- 6. speed, with a long list ($Names folders)
     foreach ($n in 1..$Names) { New-Dir ("big/RD{0:D4} {1}" -f $n, @('Essai stabilité', 'ELISA IL-6', 'Western blot', 'Lyse cellulaire')[$n % 4]) }
